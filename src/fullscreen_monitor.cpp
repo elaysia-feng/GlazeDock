@@ -493,6 +493,7 @@ void CollectRunningDesktopAppsImpl(const AppConfig& config,
     std::unordered_map<std::wstring, std::string> bgExeToId;
     for (const auto& app : config.apps) {
         if (app.hidden || ctx.runningIds.count(app.id) > 0) continue;
+        if (IsExplorerAppEntry(app)) continue; // explorer.exe 外壳常驻，仅凭真实文件窗口判定运行态
         bool trackBg = (!SupportsMultipleInstances(app)) || (pinnedSet.count(app.id) > 0);
         if (!trackBg) continue;
         std::string targetLow = ToLowerUtf8(app.targetPath);

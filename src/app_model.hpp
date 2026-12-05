@@ -68,6 +68,7 @@ struct AppConfig {
     bool showTaskbarWidgets = true;
     bool desktopOnlyApps = true;
     bool foldRunningIntoStack = true;
+    bool explorerPinSeeded = false; // 是否已执行过「默认常驻文件资源管理器」一次性迁移（用户移除后不再强塞）
     HotkeyConfig hotkey;
     std::vector<std::string> pinnedIds;
     std::vector<AppEntry> apps;

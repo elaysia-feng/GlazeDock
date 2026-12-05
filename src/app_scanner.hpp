@@ -25,6 +25,9 @@ int ScanAndMergeApps(AppConfig& config);
 // 根据内置开发/常用应用优先桶生成 macOS 风格默认固定区 ID 列表（默认 14 个）
 std::vector<std::string> BuildPresetPinnedIds(const std::vector<AppEntry>& apps, size_t maxCount = 14);
 
+// 判断条目是否为无参数的 Windows 文件资源管理器本体（explorer.exe，类似 macOS Finder 常驻）
+bool IsExplorerAppEntry(const AppEntry& app);
+
 // 应用激活/启动结果状态
 enum class AppActivateResult {
     Activated,

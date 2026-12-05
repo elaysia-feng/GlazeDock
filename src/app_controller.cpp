@@ -245,6 +245,13 @@ int AppController::Run(HINSTANCE hInst) {
     dockCb.onOpenControlCenter = [this](const RECT& anchorRect) { controlCenterWindow_.ToggleAtAnchor(anchorRect); };
     dockCb.onPinnedOrderChanged = [this](const std::vector<std::string>& order) { OnPinnedOrderChanged(order); };
     dockCb.onTogglePin = [this](const std::string& id, bool pin) { OnTogglePin(id, pin); };
+    dockCb.onGetLibraryApps = [this]() {
+        std::vector<AppEntry> list;
+        for (const auto& a : config_.apps) {
+            if (!a.hidden) list.push_back(a);
+        }
+        return list;
+    };
     dockCb.onOpenFileLocation = [this](const std::string& id) { OnOpenFileLocation(id); };
     dockCb.onToggleImmersive = [this]() { OnToggleImmersive(); };
     dockCb.onToggleTaskbarWidgets = [this]() { OnToggleTaskbarWidgets(); };
@@ -839,7 +846,13 @@ void AppController::OnTogglePin(const std::string& appId, bool pin) {
     auto& pins = config_.pinnedIds;
     auto it = std::find(pins.begin(), pins.end(), appId);
     if (pin && it == pins.end()) {
-        pins.push_back(appId);
+        // 文件资源管理器对齐 macOS Finder，固定时放到最左侧
+        const AppEntry* entry = FindAppOrRuntime(appId);
+        if (entry && IsExplorerAppEntry(*entry)) {
+            pins.insert(pins.begin(), appId);
+        } else {
+            pins.push_back(appId);
+        }
     } else if (!pin && it != pins.end()) {
         pins.erase(it);
     }

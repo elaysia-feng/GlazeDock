@@ -394,6 +394,27 @@ int RunSelfTest(HINSTANCE hInst) {
         return 2;
     }
 
+    // 验证文件资源管理器（Finder 对位）始终被扫描纳入、预设固定在最左侧，且迁移标记已写入
+    {
+        const AppEntry* explorerApp = nullptr;
+        for (const auto& a : cfg.apps) {
+            if (IsExplorerAppEntry(a)) { explorerApp = &a; break; }
+        }
+        if (!explorerApp || presetIds.front() != explorerApp->id || !cfg.explorerPinSeeded ||
+            std::find(cfg.pinnedIds.begin(), cfg.pinnedIds.end(), explorerApp->id) == cfg.pinnedIds.end()) {
+            std::filesystem::remove_all(tmpDir, ec);
+            std::printf("[FAIL] 文件资源管理器常驻 Dock 逻辑异常 (found=%d)\n", explorerApp ? 1 : 0);
+            return 2;
+        }
+        AppEntry withArgs = *explorerApp;
+        withArgs.arguments = "shell:Downloads";
+        if (IsExplorerAppEntry(withArgs)) {
+            std::filesystem::remove_all(tmpDir, ec);
+            std::printf("[FAIL] 带参数的 explorer 快捷方式被误判为资源管理器本体\n");
+            return 2;
+        }
+    }
+
     if (!SaveConfig(cfg, testCfgPath)) {
         std::filesystem::remove_all(tmpDir, ec);
         std::printf("[FAIL] 写入临时配置文件失败\n");

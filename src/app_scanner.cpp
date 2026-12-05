@@ -588,9 +588,18 @@ std::string ClassifyApp(const std::string& nameUtf8, const std::string& targetPa
     return "其他";
 }
 
+bool IsExplorerAppEntry(const AppEntry& app) {
+    std::string targetLow = ToLowerUtf8(app.targetPath);
+    if (!app.arguments.empty()) return false; // 带参数的 explorer 快捷方式（如打开特定文件夹）不视为本体
+    const std::string suffix = "\\explorer.exe";
+    return targetLow.size() >= suffix.size() &&
+           targetLow.compare(targetLow.size() - suffix.size(), suffix.size(), suffix) == 0;
+}
+
 std::vector<std::string> BuildPresetPinnedIds(const std::vector<AppEntry>& apps, size_t maxCount) {
-    // 对齐 macOS 默认 Dock 14-18 项常用应用结构（终端/AI -> IDE/开发 -> 笔记/工具 -> 浏览器 -> 社交/办公）
+    // 对齐 macOS 默认 Dock：最左侧常驻文件资源管理器（Finder），再接 14-18 项常用应用（终端/AI -> IDE/开发 -> 笔记/工具 -> 浏览器 -> 社交/办公）
     static const std::vector<std::vector<std::string>> kPreferredBuckets = {
+        {"文件资源管理器", "\\windows\\explorer.exe"},
         {"pwsh", "powershell 7", "windows terminal"},
         {"chatgpt", "openai.codex"},
         {"gemini"},
@@ -766,8 +775,19 @@ int ScanAndMergeApps(AppConfig& config) {
         };
         wchar_t winDir[MAX_PATH] = {};
         if (GetWindowsDirectoryW(winDir, MAX_PATH) > 0) {
-            addBuiltinIfMissing(L"文件资源管理器", (std::filesystem::path(winDir) / L"explorer.exe").c_str(), "工具");
             addBuiltinIfMissing(L"记事本", (std::filesystem::path(winDir) / L"System32" / L"notepad.exe").c_str(), "工具");
+        }
+    }
+
+    // 文件资源管理器类似 macOS Finder，无论是否「仅桌面应用」模式都始终纳入，便于常驻 Dock
+    {
+        wchar_t winDir[MAX_PATH] = {};
+        if (GetWindowsDirectoryW(winDir, MAX_PATH) > 0) {
+            std::filesystem::path explorerPath = std::filesystem::path(winDir) / L"explorer.exe";
+            if (GetFileAttributesW(explorerPath.c_str()) != INVALID_FILE_ATTRIBUTES) {
+                addScannedEntry(L"文件资源管理器", explorerPath.wstring(), L"",
+                                explorerPath.parent_path().wstring(), L"", std::filesystem::path(), "工具");
+            }
         }
     }
 
@@ -819,6 +839,19 @@ int ScanAndMergeApps(AppConfig& config) {
         config.initialized = true;
     }
 
+    // 一次性迁移：老用户默认在 Dock 最左侧常驻「文件资源管理器」；之后用户移除则尊重其选择
+    if (!config.explorerPinSeeded) {
+        for (const auto& a : config.apps) {
+            if (IsExplorerAppEntry(a)) {
+                if (std::find(config.pinnedIds.begin(), config.pinnedIds.end(), a.id) == config.pinnedIds.end()) {
+                    config.pinnedIds.insert(config.pinnedIds.begin(), a.id);
+                }
+                break;
+            }
+        }
+        config.explorerPinSeeded = true;
+    }
+
     return static_cast<int>(config.apps.size());
 }
 
@@ -852,6 +885,7 @@ bool SupportsMultipleInstances(const AppEntry& app) {
 bool IsAppProcessRunning(const AppEntry& app, bool* outAnyElevated, bool allowOwnProcessForTest) {
     if (outAnyElevated) *outAnyElevated = false;
     if (IsIsolatedShortcutEntry(app)) return false;
+    if (IsExplorerAppEntry(app)) return false; // explorer.exe 同时承载系统外壳，进程存在不代表有文件窗口
 
     std::string targetLow = ToLowerUtf8(app.targetPath);
     if (targetLow.empty() || targetLow.ends_with(".url")) return false;
@@ -1585,6 +1619,7 @@ bool MinimizeOrRestoreAppEntry(const AppEntry& app) {
         }
         return true;
     }
+    if (IsExplorerAppEntry(app)) return false; // 不唤醒外壳内部隐藏窗口
     auto hidden = FindHiddenAppWindowsForEntry(app);
     for (const auto& hw : hidden) {
         if (ActivateSpecificWindow(hw.hwnd)) {

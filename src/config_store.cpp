@@ -158,6 +158,9 @@ bool LoadConfig(AppConfig& outConfig, const std::filesystem::path& path) {
     if (const auto* foldVal = root.Get("foldRunningIntoStack")) {
         outConfig.foldRunningIntoStack = foldVal->AsBool(true);
     }
+    if (const auto* seedVal = root.Get("explorerPinSeeded")) {
+        outConfig.explorerPinSeeded = seedVal->AsBool(false);
+    }
     if (const auto* hkVal = root.Get("hotkey")) {
         if (hkVal->IsString()) {
             outConfig.hotkey = ParseHotkeyString(hkVal->AsString("Alt+Space"));
@@ -210,6 +213,7 @@ bool SaveConfig(const AppConfig& config, const std::filesystem::path& path) {
     root.Set("showTaskbarWidgets", config.showTaskbarWidgets);
     root.Set("desktopOnlyApps", config.desktopOnlyApps);
     root.Set("foldRunningIntoStack", config.foldRunningIntoStack);
+    root.Set("explorerPinSeeded", config.explorerPinSeeded);
     root.Set("hotkey", config.hotkey.displayText);
 
     JsonValue pinnedArr = JsonValue::MakeArray();

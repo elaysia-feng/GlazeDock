@@ -42,6 +42,8 @@ constexpr UINT kCmdToggleFoldRunning = 2017;
 constexpr UINT kCmdToggleAutoStart = 2018;
 constexpr UINT kCmdCheckUpdates = 2019;
 constexpr UINT kCmdWinSelectBase = 2100;
+constexpr UINT kCmdPinPickBase = 2300;   // 「常驻栏」自定义固定应用：2300 ~ 2899
+constexpr UINT kCmdPinPickMax = 600;
 
 // 视觉与物理动效基准常量（DIP）—— 对齐 macOS 默认 Dock 尺寸，并在超宽时按工作区动态等比收缩
 constexpr float kBaseIconSize = 60.0f;
@@ -2681,6 +2683,56 @@ void DockWindow::ShowContextMenu(int screenX, int screenY, int slotIdx) {
                 kCmdToggleFoldRunning, L"将运行中应用收纳进「正在运行」叠层");
     AppendMenuW(menu, MF_STRING | (autoStartEnabled_ ? MF_CHECKED : 0),
                 kCmdToggleAutoStart, L"开机自动启动");
+
+    // 「常驻栏」：用户自定义 Dock 左侧固定应用（推荐项置顶，其余按分类收纳，勾选即常驻）
+    std::vector<AppEntry> pinPool;
+    if (callbacks_.onGetLibraryApps) pinPool = callbacks_.onGetLibraryApps();
+    if (pinPool.size() > kCmdPinPickMax) pinPool.resize(kCmdPinPickMax);
+    HMENU pinMenu = CreatePopupMenu();
+    if (pinMenu) {
+        auto isPinnedId = [this](const std::string& id) {
+            return std::find(lastPinnedIds_.begin(), lastPinnedIds_.end(), id) != lastPinnedIds_.end();
+        };
+        auto menuLabel = [](const AppEntry& a) {
+            return EscapeMenuAmpersands(Utf8ToWide(a.name));
+        };
+        bool hasRecommended = false;
+        for (size_t i = 0; i < pinPool.size(); ++i) {
+            if (!IsExplorerAppEntry(pinPool[i])) continue;
+            std::wstring label = menuLabel(pinPool[i]) + L"（推荐常驻）";
+            AppendMenuW(pinMenu, MF_STRING | (isPinnedId(pinPool[i].id) ? MF_CHECKED : 0),
+                        kCmdPinPickBase + static_cast<UINT>(i), label.c_str());
+            hasRecommended = true;
+            break;
+        }
+        if (hasRecommended) AppendMenuW(pinMenu, MF_SEPARATOR, 0, nullptr);
+        for (const auto& cat : GetMutableCategories()) {
+            HMENU catMenu = nullptr;
+            for (size_t i = 0; i < pinPool.size(); ++i) {
+                if (pinPool[i].category != cat) continue;
+                if (!catMenu) catMenu = CreatePopupMenu();
+                if (!catMenu) break;
+                AppendMenuW(catMenu, MF_STRING | (isPinnedId(pinPool[i].id) ? MF_CHECKED : 0),
+                            kCmdPinPickBase + static_cast<UINT>(i), menuLabel(pinPool[i]).c_str());
+            }
+            if (catMenu) {
+                std::wstring catW = Utf8ToWide(cat);
+                AppendMenuW(pinMenu, MF_POPUP, reinterpret_cast<UINT_PTR>(catMenu), catW.c_str());
+            }
+        }
+        // 未归入内置分类的条目统一收纳到「其他」
+        HMENU otherMenu = nullptr;
+        const auto& cats = GetMutableCategories();
+        for (size_t i = 0; i < pinPool.size(); ++i) {
+            if (std::find(cats.begin(), cats.end(), pinPool[i].category) != cats.end()) continue;
+            if (!otherMenu) otherMenu = CreatePopupMenu();
+            if (!otherMenu) break;
+            AppendMenuW(otherMenu, MF_STRING | (isPinnedId(pinPool[i].id) ? MF_CHECKED : 0),
+                        kCmdPinPickBase + static_cast<UINT>(i), menuLabel(pinPool[i]).c_str());
+        }
+        if (otherMenu) AppendMenuW(pinMenu, MF_POPUP, reinterpret_cast<UINT_PTR>(otherMenu), L"其他");
+        AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(pinMenu), L"常驻栏（自定义 Dock 固定应用）");
+    }
     AppendMenuW(menu, MF_STRING, kCmdResetDefaultPins, L"恢复默认常用固定布局 (14 项)");
     AppendMenuW(menu, MF_STRING, kCmdTaskbarSettings, L"打开系统任务栏设置");
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
@@ -2718,6 +2770,10 @@ void DockWindow::ShowContextMenu(int screenX, int screenY, int slotIdx) {
         if (callbacks_.onActivateWindow) {
             callbacks_.onActivateWindow(openWindows[cmd - kCmdWinSelectBase].hwnd);
         }
+    } else if (cmd >= kCmdPinPickBase && cmd < kCmdPinPickBase + pinPool.size()) {
+        const AppEntry& picked = pinPool[cmd - kCmdPinPickBase];
+        bool nowPinned = std::find(lastPinnedIds_.begin(), lastPinnedIds_.end(), picked.id) != lastPinnedIds_.end();
+        if (callbacks_.onTogglePin) callbacks_.onTogglePin(picked.id, !nowPinned);
     } else {
         switch (cmd) {
             case kCmdNewInstance:

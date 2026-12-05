@@ -42,6 +42,7 @@ public:
         std::function<void(const RECT& anchorScreenRectPx)> onOpenControlCenter;
         std::function<void(const std::vector<std::string>& newPinnedOrder)> onPinnedOrderChanged;
         std::function<void(const std::string& appId, bool pin)> onTogglePin;
+        std::function<std::vector<AppEntry>()> onGetLibraryApps; // 「常驻栏」自定义菜单所需的全部可固定应用
         std::function<void(const std::string& appId)> onOpenFileLocation;
         std::function<void()> onToggleImmersive;
         std::function<void()> onToggleTaskbarWidgets;

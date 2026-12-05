@@ -598,18 +598,11 @@ void LibraryWindow::ComputeLayout() {
     hitZones_.clear();
 
     if (runningOnlyMode_) {
-        // 将「正在运行」叠层浮窗自然锚定于 Dock 正上方偏中下区，显著缩短形变飞行轨迹
+        // 「正在运行」叠层浮窗始终居于屏幕正中（形变动画仍从 Dock 文件夹图标原位展开）
         float panelW = std::min(760.0f, winWidthDip_ - 96.0f);
         float panelH = std::min(510.0f, winHeightDip_ - 170.0f);
-        float originCx = (folderOriginRect_.right > folderOriginRect_.left)
-            ? (folderOriginRect_.left + folderOriginRect_.right) * 0.5f
-            : (winWidthDip_ * 0.5f);
-        float px = std::clamp(originCx - panelW * 0.5f, 36.0f, std::max(36.0f, winWidthDip_ - panelW - 36.0f));
-        // 若接近屏幕中心则直接居中更规整，同时保持底部与 Dock 上缘约 118 DIP 舒适间距
-        if (std::abs(originCx - winWidthDip_ * 0.5f) < 220.0f) {
-            px = (winWidthDip_ - panelW) * 0.5f;
-        }
-        float py = std::clamp(winHeightDip_ - panelH - 118.0f, 52.0f, std::max(52.0f, (winHeightDip_ - panelH) * 0.5f));
+        float px = std::max(36.0f, (winWidthDip_ - panelW) * 0.5f);
+        float py = std::max(52.0f, (winHeightDip_ - panelH) * 0.5f);
         folderPanelRect_ = D2D1::RectF(px, py, px + panelW, py + panelH);
         folderCloseRect_ = D2D1::RectF(folderPanelRect_.right - 52.0f, py + 23.0f,
                                        folderPanelRect_.right - 26.0f, py + 49.0f);

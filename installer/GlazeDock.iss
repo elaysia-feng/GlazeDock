@@ -1,10 +1,10 @@
 ﻿#ifndef MyAppVersion
-  #define MyAppVersion "1.1.0"
+  #define MyAppVersion "1.1.1"
 #endif
 
 ; Inno 的 VersionInfoVersion 仅支持最多 4 段纯数字 (a.b.c.d)
 #ifndef MyAppVersionInfo
-  #define MyAppVersionInfo "1.1.0.0"
+  #define MyAppVersionInfo "1.1.1.0"
 #endif
 
 #define MyAppName "GlazeDock"
