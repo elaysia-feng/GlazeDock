@@ -1,0 +1,30 @@
+# 构建产物与临时文件
+build/
+dist/
+out/
+cmake-build-*/
+CMakeUserPresets.txt
+
+# 二进制与调试符号
+*.exe
+*.dll
+*.obj
+*.o
+*.a
+*.lib
+*.pdb
+*.ilk
+*.exp
+
+# 运行时数据与临时备份
+*.tmp
+*.log
+*.old.*
+GlazeDockData/
+
+# 编辑器配置
+.vs/
+.vscode/
+.idea/
+*.user
+*.suo
