@@ -37,8 +37,8 @@ public:
         std::function<void(HWND hwnd)> onActivateWindow;
         std::function<void(const std::string& appId)> onMinimizeOrRestoreApp;
         std::function<void(const std::string& appId)> onCloseApp;
-        std::function<void()> onOpenLibrary;
-        std::function<void(const RECT& originScreenRectPx)> onOpenRunningApps;
+        std::function<void(const RECT& originScreenRectPx)> onOpenLibrary;
+        std::function<void(const RECT& anchorScreenRectPx)> onOpenRunningApps;
         std::function<void(const RECT& anchorScreenRectPx)> onOpenControlCenter;
         std::function<void(const std::vector<std::string>& newPinnedOrder)> onPinnedOrderChanged;
         std::function<void(const std::string& appId, bool pin)> onTogglePin;
@@ -52,6 +52,7 @@ public:
         std::function<void()> onOpenConfigDir;
         std::function<void()> onResetDefaultPins;
         std::function<void()> onToggleAutoStart;
+        std::function<void()> onCheckUpdates;
         std::function<void()> onExitApp;
         std::function<void()> onDeviceLost;
     };
@@ -75,6 +76,8 @@ public:
     void SetImmersiveEnabled(bool enabled) { immersiveEnabled_ = enabled; }
     void SetDesktopOnlyAppsEnabled(bool enabled) { desktopOnlyApps_ = enabled; }
     void SetAutoStartEnabled(bool enabled) { autoStartEnabled_ = enabled; }
+    void SetFolderOpenState(bool libraryOpen, bool runningOpen);
+    void SetUpdateStatusLabel(const std::wstring& suffix) { updateMenuSuffixW_ = suffix; }
     void SetFoldRunningIntoStack(bool fold);
     void SetShowTaskbarWidgets(bool show);
 
@@ -169,6 +172,7 @@ private:
     D2D1_RECT_F ComputeDynamicCapsuleRect() const;
     void TriggerBounce(size_t idx);
     void TriggerClickPulse(size_t idx);
+    RECT ComputeSlotScreenRectPx(size_t idx) const;
 
     int HitTestSlot(float xDip, float yDip) const;
     bool IsPointInInteractiveArea(float xDip, float yDip) const;
@@ -295,6 +299,11 @@ private:
     float glassSpecularStrength_ = 0.0f;
     bool startupActive_ = false;
     float startupAnim_ = 1.0f;
+    bool libraryOpenState_ = false;
+    bool runningOpenState_ = false;
+    float libraryOpenBlend_ = 0.0f;
+    float runningOpenBlend_ = 0.0f;
+    std::wstring updateMenuSuffixW_;
     std::wstring toastTextW_;
     bool toastVisible_ = false;
     float toastAnim_ = 0.0f;

@@ -4,6 +4,7 @@
 #include "config_store.hpp"
 #include "icon_cache.hpp"
 #include "self_test.hpp"
+#include "update_checker.hpp"
 #include "utf_util.hpp"
 
 #include <windows.h>
@@ -70,6 +71,7 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE /*hPrev*/, LPSTR /*lpCmdLine*/, in
         if (cmdLineW && wcsstr(cmdLineW, L"--replace") != nullptr) {
             gd::RequestExistingInstanceQuit(2500);
         }
+        gd::CleanupOldUpdateBinaries();
         gd::AppController controller;
         exitCode = controller.Run(hInst);
     }

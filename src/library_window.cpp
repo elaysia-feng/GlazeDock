@@ -61,6 +61,28 @@ float LerpFloat(float a, float b, float t) {
     return a + (b - a) * t;
 }
 
+bool StepSpring(float& pos, float& vel, float target, float stiffness, float damping, float dt, float minClamp = -0.05f, float maxClamp = 1.12f) {
+    if (std::abs(target - pos) <= 0.002f && std::abs(vel) <= 0.008f) {
+        pos = target;
+        vel = 0.0f;
+        return false;
+    }
+    constexpr int kSub = 2;
+    float sdt = dt / static_cast<float>(kSub);
+    for (int s = 0; s < kSub; ++s) {
+        float acc = stiffness * (target - pos) - damping * vel;
+        vel += acc * sdt;
+        pos += vel * sdt;
+    }
+    pos = std::clamp(pos, minClamp, maxClamp);
+    if (std::abs(target - pos) <= 0.002f && std::abs(vel) <= 0.008f) {
+        pos = target;
+        vel = 0.0f;
+        return false;
+    }
+    return true;
+}
+
 void DrawSelectionTile(ID2D1DeviceContext* ctx, const D2D1_RECT_F& iconRect,
                        float alpha, bool selected, bool hovered) {
     if (!ctx || (!selected && !hovered) || alpha <= 0.01f) return;
@@ -242,12 +264,17 @@ bool LibraryWindow::RecreateSurface() {
     return true;
 }
 
-void LibraryWindow::Show() {
+void LibraryWindow::Show(const RECT* originScreenRectPx, bool showWindow) {
     if (!hwnd_ || !device_ || !device_->IsValid()) return;
 
-    POINT cursor{};
-    GetCursorPos(&cursor);
-    HMONITOR mon = MonitorFromPoint(cursor, MONITOR_DEFAULTTONEAREST);
+    POINT monPt{};
+    if (originScreenRectPx && originScreenRectPx->right > originScreenRectPx->left) {
+        monPt.x = (originScreenRectPx->left + originScreenRectPx->right) / 2;
+        monPt.y = (originScreenRectPx->top + originScreenRectPx->bottom) / 2;
+    } else {
+        GetCursorPos(&monPt);
+    }
+    HMONITOR mon = MonitorFromPoint(monPt, MONITOR_DEFAULTTONEAREST);
     MONITORINFO mi{};
     mi.cbSize = sizeof(mi);
     GetMonitorInfoW(mon, &mi);
@@ -267,6 +294,19 @@ void LibraryWindow::Show() {
     winWidthDip_ = static_cast<float>(widthPx) / scale;
     winHeightDip_ = static_cast<float>(heightPx) / scale;
 
+    if (originScreenRectPx &&
+        originScreenRectPx->right > originScreenRectPx->left &&
+        originScreenRectPx->bottom > originScreenRectPx->top) {
+        libraryOriginRect_ = D2D1::RectF(
+            static_cast<float>(originScreenRectPx->left - monitorRectPx_.left) / scale,
+            static_cast<float>(originScreenRectPx->top - monitorRectPx_.top) / scale,
+            static_cast<float>(originScreenRectPx->right - monitorRectPx_.left) / scale,
+            static_cast<float>(originScreenRectPx->bottom - monitorRectPx_.top) / scale);
+    } else {
+        libraryOriginRect_ = D2D1::RectF(winWidthDip_ * 0.5f - 30.0f, winHeightDip_ - 96.0f,
+                                         winWidthDip_ * 0.5f + 30.0f, winHeightDip_ - 36.0f);
+    }
+
     if (!surface_.D2DContext()) {
         if (!surface_.Initialize(*device_, hwnd_, widthPx, heightPx, dpi_)) return;
     } else {
@@ -277,10 +317,10 @@ void LibraryWindow::Show() {
         blurredBg_.Reset();
         ComPtr<ID2D1Bitmap1> rawBg = CaptureScreenOrWallpaperBitmap(ctx, device_->WicFactory(), monitorRectPx_);
         if (rawBg) {
-            blurredBg_ = CreateBlurredBitmap(ctx, rawBg.Get(), 12.0f, 1.38f);
+            blurredBg_ = CreateBlurredBitmap(ctx, rawBg.Get(), 14.5f, 1.48f);
         }
         if (!noiseBrush_) {
-            noiseBrush_ = CreateNoiseBrush(ctx, 0.025f);
+            noiseBrush_ = CreateNoiseBrush(ctx, 0.016f);
         }
     }
 
@@ -292,6 +332,7 @@ void LibraryWindow::Show() {
     expandedGroupIdx_ = -1;
     folderClosing_ = false;
     folderAnim_ = 0.0f;
+    folderVel_ = 0.0f;
     targetFolderAnim_ = 0.0f;
     folderOriginRect_ = D2D1_RECT_F{};
     hoveredZoneIdx_ = -1;
@@ -313,15 +354,21 @@ void LibraryWindow::Show() {
     hiding_ = false;
     lButtonDownInside_ = false;
     showTickMs_ = GetTickCount64();
-    fadeAlpha_ = 0.04f;
+    fadeAlpha_ = showWindow ? 0.04f : 1.0f;
     targetFadeAlpha_ = 1.0f;
-    openAnim_ = 0.02f;
+    openAnim_ = showWindow ? 0.02f : 1.0f;
+    openVel_ = showWindow ? 2.4f : 0.0f;
 
-    ShowWindow(hwnd_, SW_SHOW);
-    SetForegroundWindow(hwnd_);
-    SetFocus(hwnd_);
-    UpdateImePosition();
-    StartAnimTimer();
+    if (callbacks_.onVisibilityChanged) {
+        callbacks_.onVisibilityChanged(true, false);
+    }
+    if (showWindow) {
+        ShowWindow(hwnd_, SW_SHOW);
+        SetForegroundWindow(hwnd_);
+        SetFocus(hwnd_);
+        UpdateImePosition();
+        StartAnimTimer();
+    }
 }
 
 void LibraryWindow::ShowRunningApps(const RECT& originScreenRectPx, bool showWindow) {
@@ -364,10 +411,10 @@ void LibraryWindow::ShowRunningApps(const RECT& originScreenRectPx, bool showWin
         blurredBg_.Reset();
         ComPtr<ID2D1Bitmap1> rawBg = CaptureScreenOrWallpaperBitmap(ctx, device_->WicFactory(), monitorRectPx_);
         if (rawBg) {
-            blurredBg_ = CreateBlurredBitmap(ctx, rawBg.Get(), 12.0f, 1.38f);
+            blurredBg_ = CreateBlurredBitmap(ctx, rawBg.Get(), 13.5f, 1.48f);
         }
         if (!noiseBrush_) {
-            noiseBrush_ = CreateNoiseBrush(ctx, 0.025f);
+            noiseBrush_ = CreateNoiseBrush(ctx, 0.016f);
         }
     }
 
@@ -378,7 +425,8 @@ void LibraryWindow::ShowRunningApps(const RECT& originScreenRectPx, bool showWin
     runningOnlyMode_ = true;
     expandedGroupIdx_ = -1;
     folderClosing_ = false;
-    folderAnim_ = 0.02f;
+    folderAnim_ = showWindow ? 0.02f : 1.0f;
+    folderVel_ = showWindow ? 3.2f : 0.0f;
     targetFolderAnim_ = 1.0f;
     folderScrollY_ = 0.0f;
     targetFolderScrollY_ = 0.0f;
@@ -390,8 +438,10 @@ void LibraryWindow::ShowRunningApps(const RECT& originScreenRectPx, bool showWin
             static_cast<float>(originScreenRectPx.top - monitorRectPx_.top) / scale,
             static_cast<float>(originScreenRectPx.right - monitorRectPx_.left) / scale,
             static_cast<float>(originScreenRectPx.bottom - monitorRectPx_.top) / scale);
+        folderOriginCornerRad_ = 16.0f;
     } else {
         folderOriginRect_ = D2D1_RECT_F{};
+        folderOriginCornerRad_ = 16.0f;
     }
 
     hoveredZoneIdx_ = -1;
@@ -412,19 +462,19 @@ void LibraryWindow::ShowRunningApps(const RECT& originScreenRectPx, bool showWin
     hiding_ = false;
     lButtonDownInside_ = false;
     showTickMs_ = GetTickCount64();
-    fadeAlpha_ = 0.08f;
+    fadeAlpha_ = showWindow ? 0.08f : 1.0f;
     targetFadeAlpha_ = 1.0f;
-    openAnim_ = 0.04f;
+    openAnim_ = showWindow ? 0.04f : 1.0f;
+    openVel_ = showWindow ? 2.6f : 0.0f;
 
+    if (callbacks_.onVisibilityChanged) {
+        callbacks_.onVisibilityChanged(false, true);
+    }
     if (showWindow) {
         ShowWindow(hwnd_, SW_SHOW);
         SetForegroundWindow(hwnd_);
         SetFocus(hwnd_);
         StartAnimTimer();
-    } else {
-        fadeAlpha_ = 1.0f;
-        openAnim_ = 1.0f;
-        folderAnim_ = 1.0f;
     }
 }
 
@@ -445,6 +495,9 @@ void LibraryWindow::Hide() {
         targetFolderAnim_ = 0.0f;
     }
     targetFadeAlpha_ = 0.0f;
+    if (callbacks_.onVisibilityChanged) {
+        callbacks_.onVisibilityChanged(false, false);
+    }
     StartAnimTimer();
 }
 
@@ -454,11 +507,11 @@ bool LibraryWindow::RenderFrameForTest() {
     return true;
 }
 
-void LibraryWindow::Toggle() {
+void LibraryWindow::Toggle(const RECT* originScreenRectPx) {
     if (visible_ && !hiding_ && !runningOnlyMode_) {
         Hide();
     } else {
-        Show();
+        Show(originScreenRectPx, true);
     }
 }
 
@@ -545,10 +598,18 @@ void LibraryWindow::ComputeLayout() {
     hitZones_.clear();
 
     if (runningOnlyMode_) {
-        float panelW = std::min(780.0f, winWidthDip_ - 96.0f);
-        float panelH = std::min(560.0f, winHeightDip_ - 150.0f);
-        float px = (winWidthDip_ - panelW) * 0.5f;
-        float py = (winHeightDip_ - panelH) * 0.5f;
+        // 将「正在运行」叠层浮窗自然锚定于 Dock 正上方偏中下区，显著缩短形变飞行轨迹
+        float panelW = std::min(760.0f, winWidthDip_ - 96.0f);
+        float panelH = std::min(510.0f, winHeightDip_ - 170.0f);
+        float originCx = (folderOriginRect_.right > folderOriginRect_.left)
+            ? (folderOriginRect_.left + folderOriginRect_.right) * 0.5f
+            : (winWidthDip_ * 0.5f);
+        float px = std::clamp(originCx - panelW * 0.5f, 36.0f, std::max(36.0f, winWidthDip_ - panelW - 36.0f));
+        // 若接近屏幕中心则直接居中更规整，同时保持底部与 Dock 上缘约 118 DIP 舒适间距
+        if (std::abs(originCx - winWidthDip_ * 0.5f) < 220.0f) {
+            px = (winWidthDip_ - panelW) * 0.5f;
+        }
+        float py = std::clamp(winHeightDip_ - panelH - 118.0f, 52.0f, std::max(52.0f, (winHeightDip_ - panelH) * 0.5f));
         folderPanelRect_ = D2D1::RectF(px, py, px + panelW, py + panelH);
         folderCloseRect_ = D2D1::RectF(folderPanelRect_.right - 52.0f, py + 23.0f,
                                        folderPanelRect_.right - 26.0f, py + 49.0f);
@@ -923,26 +984,39 @@ void LibraryWindow::DrawCategoryGrid(ID2D1DeviceContext* ctx, float alpha) {
         ? &hitZones_[static_cast<size_t>(pressedZoneIdx_)]
         : nullptr;
 
+    // 按到 Dock 原点的波纹辐射顺序错峰升起，让资源库卡片呈现与 Dock 图标呼应的连续流体动效
+    float originCx = (libraryOriginRect_.right > libraryOriginRect_.left)
+        ? (libraryOriginRect_.left + libraryOriginRect_.right) * 0.5f
+        : (winWidthDip_ * 0.5f);
+    float originCy = (libraryOriginRect_.bottom > libraryOriginRect_.top)
+        ? (libraryOriginRect_.top + libraryOriginRect_.bottom) * 0.5f
+        : (winHeightDip_ - 60.0f);
+
     for (size_t gi = 0; gi < groups_.size(); ++gi) {
         const auto& grp = groups_[gi];
         if (grp.labelRect.bottom < gridTop || grp.cardRect.top > gridBottom) continue;
 
-        float delay = std::min(0.28f, static_cast<float>(gi) * 0.035f);
-        float cardT = hiding_
-            ? openAnim_
-            : ((openAnim_ >= 0.999f) ? 1.0f : std::clamp((openAnim_ - delay) / (1.0f - delay), 0.0f, 1.0f));
-        float cardEase = (cardT >= 0.999f) ? 1.0f : (hiding_ ? EaseOutCubic(cardT) : EaseOutBack(cardT));
-        float cardAlpha = gridBaseAlpha * ((cardT >= 0.999f) ? 1.0f : std::clamp(cardT * 1.65f, 0.0f, 1.0f));
-        if (cardAlpha <= 0.01f) continue;
-
         float cardCx = (grp.cardRect.left + grp.cardRect.right) * 0.5f;
         float cardCy = (grp.cardRect.top + grp.cardRect.bottom) * 0.5f;
-        float cardScale = (cardEase >= 0.999f && cardEase <= 1.001f) ? 1.0f : (0.84f + 0.16f * cardEase);
-        float cardOffY = (cardEase >= 0.999f && cardEase <= 1.001f) ? 0.0f : ((1.0f - cardEase) * 26.0f);
-        if (cardScale != 1.0f || cardOffY != 0.0f) {
+        float distNorm = std::clamp(std::hypot(cardCx - originCx, cardCy - originCy) / 1100.0f, 0.0f, 1.0f);
+        float delay = std::min(0.24f, distNorm * 0.22f);
+        float openClamped = std::clamp(openAnim_, 0.0f, 1.0f);
+        float cardT = hiding_
+            ? openClamped
+            : ((openAnim_ >= 0.999f && std::abs(openVel_) <= 0.01f) ? 1.0f : std::clamp((openAnim_ - delay) / (1.0f - delay), 0.0f, 1.0f));
+        float cardEase = (cardT >= 0.999f && openAnim_ <= 1.001f) ? 1.0f : cardT;
+        float cardAlpha = gridBaseAlpha * std::clamp(cardT * 1.55f, 0.0f, 1.0f);
+        if (cardAlpha <= 0.01f) continue;
+
+        float launchGlobalShrink = launchAnimating_ ? (1.0f - 0.04f * EaseOutCubic(launchAnimPhase_)) : 1.0f;
+        float cardScale = ((std::abs(cardEase - 1.0f) <= 0.002f) ? 1.0f : (0.82f + 0.18f * cardEase)) * launchGlobalShrink;
+        float pullT = (std::abs(cardEase - 1.0f) <= 0.002f) ? 0.0f : (1.0f - cardEase);
+        float cardOffX = (originCx - cardCx) * 0.06f * pullT;
+        float cardOffY = pullT * 34.0f;
+        if (std::abs(cardScale - 1.0f) > 0.001f || std::abs(cardOffX) > 0.1f || std::abs(cardOffY) > 0.1f) {
             ctx->SetTransform(
                 D2D1::Matrix3x2F::Scale(cardScale, cardScale, D2D1::Point2F(cardCx, cardCy)) *
-                D2D1::Matrix3x2F::Translation(0.0f, cardOffY) *
+                D2D1::Matrix3x2F::Translation(cardOffX, cardOffY) *
                 bgDepthMat);
         } else {
             ctx->SetTransform(bgDepthMat);
@@ -1150,26 +1224,27 @@ void LibraryWindow::DrawFolderModalOverlay(ID2D1DeviceContext* ctx,
                                            const std::wstring& emptyHintW,
                                            size_t totalCount,
                                            bool drawRunningDots) {
-    if (folderAnim_ <= 0.01f) return;
+    if (folderAnim_ <= 0.005f) return;
 
-    float fLin = std::clamp(folderAnim_, 0.0f, 1.0f);
-    float fEase = folderClosing_ ? EaseOutCubic(fLin) : EaseOutBack(fLin);
-    float fAlpha = alpha * std::clamp(fLin * 1.35f, 0.0f, 1.0f);
+    // fLin 允许轻微弹簧过冲至 ~1.03，用于流畅缩放张力与无缝回弹收口
+    float fLin = std::clamp(folderAnim_, 0.0f, 1.06f);
+    float fMorph = std::clamp(fLin, 0.0f, 1.05f);
+    float fAlpha = alpha * std::clamp(fLin * 1.45f, 0.0f, 1.0f);
 
     ComPtr<ID2D1SolidColorBrush> dimBrush;
-    ctx->CreateSolidColorBrush(D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.38f * fAlpha), dimBrush.GetAddressOf());
+    ctx->CreateSolidColorBrush(D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.34f * std::min(1.0f, fAlpha)), dimBrush.GetAddressOf());
     if (dimBrush) ctx->FillRectangle(D2D1::RectF(0, 0, winWidthDip_, winHeightDip_), dimBrush.Get());
 
     bool hasOrigin = (folderOriginRect_.right > folderOriginRect_.left && folderOriginRect_.bottom > folderOriginRect_.top);
     D2D1_RECT_F panelR{};
     if (hasOrigin) {
         panelR = D2D1::RectF(
-            LerpFloat(folderOriginRect_.left, folderPanelRect_.left, fEase),
-            LerpFloat(folderOriginRect_.top, folderPanelRect_.top, fEase),
-            LerpFloat(folderOriginRect_.right, folderPanelRect_.right, fEase),
-            LerpFloat(folderOriginRect_.bottom, folderPanelRect_.bottom, fEase));
+            LerpFloat(folderOriginRect_.left, folderPanelRect_.left, fMorph),
+            LerpFloat(folderOriginRect_.top, folderPanelRect_.top, fMorph),
+            LerpFloat(folderOriginRect_.right, folderPanelRect_.right, fMorph),
+            LerpFloat(folderOriginRect_.bottom, folderPanelRect_.bottom, fMorph));
     } else {
-        float scale = 0.88f + 0.12f * fEase;
+        float scale = 0.88f + 0.12f * fMorph;
         float cx = (folderPanelRect_.left + folderPanelRect_.right) * 0.5f;
         float cy = (folderPanelRect_.top + folderPanelRect_.bottom) * 0.5f;
         float halfW = (folderPanelRect_.right - folderPanelRect_.left) * 0.5f * scale;
@@ -1177,12 +1252,65 @@ void LibraryWindow::DrawFolderModalOverlay(ID2D1DeviceContext* ctx,
         panelR = D2D1::RectF(cx - halfW, cy - halfH, cx + halfW, cy + halfH);
     }
 
-    GlassPalette folderPal = GetGlassPalette(2);
-    DrawLiquidGlassPanel(device_->D2DFactory(), ctx, panelR, 34.0f, folderPal, fAlpha,
-                         nullptr, nullptr, noiseBrush_.Get(), 4);
+    if (launchAnimating_) {
+        float shrink = 1.0f - 0.045f * EaseOutCubic(launchAnimPhase_);
+        float cx = (panelR.left + panelR.right) * 0.5f;
+        float cy = (panelR.top + panelR.bottom) * 0.5f;
+        float hw = (panelR.right - panelR.left) * 0.5f * shrink;
+        float hh = (panelR.bottom - panelR.top) * 0.5f * shrink;
+        panelR = D2D1::RectF(cx - hw, cy - hh, cx + hw, cy + hh);
+    }
 
-    // 标题与内部列表随形变打开过半后优雅淡入
-    float contentAlpha = fAlpha * std::clamp((fLin - 0.16f) / 0.55f, 0.0f, 1.0f);
+    float panelRad = hasOrigin
+        ? LerpFloat(folderOriginCornerRad_, 32.0f, std::clamp(fLin, 0.0f, 1.0f))
+        : 32.0f;
+    float sweepX = -1.0f;
+    float sweepStr = 0.0f;
+    if (!folderClosing_ && fLin > 0.15f && fLin < 0.94f) {
+        float u = (fLin - 0.15f) / 0.79f;
+        sweepX = panelR.left + (panelR.right - panelR.left) * u;
+        sweepStr = std::sin(u * kPi) * 0.65f;
+    }
+    GlassPalette folderPal = GetGlassPalette(2);
+    DrawLiquidGlassPanel(device_->D2DFactory(), ctx, panelR, panelRad, folderPal, fAlpha,
+                         nullptr, nullptr, noiseBrush_.Get(), 4, sweepX, sweepStr);
+
+    // 共享元素无缝交叉过渡：形变前段 (0..0.34) 保留 2x2 预览图标并舒展淡出，自然衔接至完整图标网格
+    float panelWCur = panelR.right - panelR.left;
+    float panelHCur = panelR.bottom - panelR.top;
+    if (hasOrigin && fLin < 0.42f && panelWCur > 24.0f && panelHCur > 24.0f) {
+        float ghostA = fAlpha * std::clamp(1.0f - fLin / 0.38f, 0.0f, 1.0f);
+        if (ghostA > 0.01f) {
+            const std::vector<AppEntry>* previewSrc = runningOnlyMode_ ? &runningApps_ : nullptr;
+            const std::vector<const AppEntry*>* catSrc =
+                (!runningOnlyMode_ && expandedGroupIdx_ >= 0 && expandedGroupIdx_ < static_cast<int>(groups_.size()))
+                    ? &groups_[static_cast<size_t>(expandedGroupIdx_)].apps
+                    : nullptr;
+            size_t count = previewSrc ? previewSrc->size() : (catSrc ? catSrc->size() : 0);
+            float gSide = std::min(panelWCur, panelHCur);
+            float gPad = gSide * 0.13f;
+            float gGap = gSide * 0.08f;
+            float gIcon = std::max(8.0f, (gSide - gPad * 2.0f - gGap) * 0.5f);
+            float gBaseX = (panelR.left + panelR.right) * 0.5f - (gIcon * 2.0f + gGap) * 0.5f;
+            float gBaseY = (panelR.top + panelR.bottom) * 0.5f - (gIcon * 2.0f + gGap) * 0.5f;
+            for (size_t k = 0; k < 4 && k < count; ++k) {
+                size_t srcIdx = runningOnlyMode_ ? k : std::min(count - 1, 3 + k);
+                const AppEntry* gApp = previewSrc ? &(*previewSrc)[srcIdx] : (*catSrc)[srcIdx];
+                if (!gApp) continue;
+                int gr = static_cast<int>(k / 2);
+                int gc = static_cast<int>(k % 2);
+                float gx = gBaseX + gc * (gIcon + gGap);
+                float gy = gBaseY + gr * (gIcon + gGap);
+                D2D1_RECT_F gRect = D2D1::RectF(gx, gy, gx + gIcon, gy + gIcon);
+                ID2D1Bitmap1* bmp = icons_->GetBitmap(*gApp, ctx, device_->WicFactory());
+                DrawSquircleIcon(device_->D2DFactory(), ctx, bmp, gRect, gIcon * 0.25f,
+                                 gApp->needsBackingPlate, ghostA, 0.0f);
+            }
+        }
+    }
+
+    // 标题与内部列表随形变打开至 22% 后顺滑淡入（无突兀跳变）
+    float contentAlpha = fAlpha * std::clamp((fLin - 0.20f) / 0.48f, 0.0f, 1.0f);
     if (contentAlpha <= 0.01f) return;
 
     // 标题、数量胶囊徽章与右上角圆形关闭按钮
@@ -1237,12 +1365,12 @@ void LibraryWindow::DrawFolderModalOverlay(ID2D1DeviceContext* ctx,
         bool isSelected = (curIdx == selectedIdx_);
         if (hz.rect.bottom + 28.0f < listClip.top || hz.rect.top > listClip.bottom) continue;
 
-        float itemDelay = std::min(0.24f, static_cast<float>(curIdx) * 0.022f);
+        float itemDelay = std::min(0.22f, static_cast<float>(curIdx) * 0.018f);
         float itemT = (fLin >= 0.999f)
             ? 1.0f
-            : std::clamp((fLin - 0.14f - itemDelay) / (1.0f - 0.14f - itemDelay), 0.0f, 1.0f);
+            : std::clamp((fLin - 0.16f - itemDelay) / (1.0f - 0.16f - itemDelay), 0.0f, 1.0f);
         float itemEase = (itemT >= 0.999f) ? 1.0f : EaseOutBack(itemT);
-        float itemAlpha = contentAlpha * ((itemT >= 0.999f) ? 1.0f : std::clamp(itemT * 1.5f, 0.0f, 1.0f));
+        float itemAlpha = contentAlpha * ((itemT >= 0.999f) ? 1.0f : std::clamp(itemT * 1.6f, 0.0f, 1.0f));
         if (itemAlpha <= 0.01f) continue;
 
         bool isLaunching = (launchAnimating_ && !pendingLaunchAppId_.empty() && hz.app->id == pendingLaunchAppId_);
@@ -1253,7 +1381,7 @@ void LibraryWindow::DrawFolderModalOverlay(ID2D1DeviceContext* ctx,
         if (itemEase < 0.999f || itemEase > 1.001f) {
             float icx = (r.left + r.right) * 0.5f;
             float icy = (r.top + r.bottom) * 0.5f;
-            float ihalf = (r.right - r.left) * 0.5f * (0.76f + 0.24f * itemEase);
+            float ihalf = (r.right - r.left) * 0.5f * (0.78f + 0.22f * itemEase);
             r = D2D1::RectF(icx - ihalf, icy - ihalf, icx + ihalf, icy + ihalf);
         }
         if (isLaunching) {
@@ -1481,14 +1609,15 @@ void LibraryWindow::StepAnimations() {
 
     bool moving = false;
 
-    if (!hiding_ && openAnim_ < 1.0f) {
-        openAnim_ = std::min(1.0f, openAnim_ + dt / 0.32f);
-        moving = true;
+    if (!hiding_) {
+        if (StepSpring(openAnim_, openVel_, 1.0f, 360.0f, 30.0f, dt, 0.0f, 1.08f)) {
+            moving = true;
+        }
     }
 
     if (launchAnimating_) {
-        launchAnimPhase_ = std::min(1.0f, launchAnimPhase_ + dt / 0.22f);
-        if (!launchDispatched_ && launchAnimPhase_ >= 0.35f) {
+        launchAnimPhase_ = std::min(1.0f, launchAnimPhase_ + dt / 0.24f);
+        if (!launchDispatched_ && launchAnimPhase_ >= 0.36f) {
             launchDispatched_ = true;
             if (pendingLaunchKind_ == PendingLaunchKind::ActivateHwnd && pendingActivateHwnd_) {
                 if (callbacks_.onActivateWindow) callbacks_.onActivateWindow(pendingActivateHwnd_);
@@ -1498,8 +1627,8 @@ void LibraryWindow::StepAnimations() {
                 if (callbacks_.onLaunchApp) callbacks_.onLaunchApp(pendingLaunchAppId_);
             }
         }
-        if (launchAnimPhase_ >= 0.35f) {
-            float hideT = (launchAnimPhase_ - 0.35f) / 0.65f;
+        if (launchAnimPhase_ >= 0.36f) {
+            float hideT = (launchAnimPhase_ - 0.36f) / 0.64f;
             fadeAlpha_ = std::max(0.0f, 1.0f - EaseInOutCubic(hideT));
         } else {
             fadeAlpha_ = 1.0f;
@@ -1509,17 +1638,18 @@ void LibraryWindow::StepAnimations() {
             hiding_ = true;
             fadeAlpha_ = 0.0f;
             openAnim_ = 0.0f;
+            openVel_ = 0.0f;
+            if (callbacks_.onVisibilityChanged) {
+                callbacks_.onVisibilityChanged(false, false);
+            }
         } else {
             moving = true;
         }
     } else if (hiding_) {
-        if (openAnim_ > 0.0f) {
-            openAnim_ = std::max(0.0f, openAnim_ - dt / 0.19f);
-            fadeAlpha_ = EaseOutCubic(openAnim_);
+        if (StepSpring(openAnim_, openVel_, 0.0f, 440.0f, 38.0f, dt, 0.0f, 1.05f)) {
             moving = true;
-        } else {
-            fadeAlpha_ = 0.0f;
         }
+        fadeAlpha_ = std::clamp(openAnim_, 0.0f, 1.0f);
     } else {
         float fDiff = targetFadeAlpha_ - fadeAlpha_;
         if (std::abs(fDiff) > 0.003f) {
@@ -1550,21 +1680,22 @@ void LibraryWindow::StepAnimations() {
         ComputeLayout();
     }
 
-    if (!folderClosing_ && (expandedGroupIdx_ >= 0 || runningOnlyMode_) && folderAnim_ < 1.0f) {
-        folderAnim_ = std::min(1.0f, folderAnim_ + dt / 0.30f);
-        moving = true;
+    if (!folderClosing_ && (expandedGroupIdx_ >= 0 || runningOnlyMode_)) {
+        if (StepSpring(folderAnim_, folderVel_, 1.0f, 370.0f, 31.0f, dt, 0.0f, 1.06f)) {
+            moving = true;
+        }
     } else if (folderClosing_) {
-        folderAnim_ = std::max(0.0f, folderAnim_ - dt / 0.22f);
-        if (folderAnim_ <= 0.0f) {
+        if (StepSpring(folderAnim_, folderVel_, 0.0f, 460.0f, 39.0f, dt, 0.0f, 1.05f)) {
+            moving = true;
+        } else {
             folderAnim_ = 0.0f;
+            folderVel_ = 0.0f;
             folderClosing_ = false;
             if (!runningOnlyMode_) {
                 expandedGroupIdx_ = -1;
                 selectedIdx_ = 0;
                 ComputeLayout();
             }
-        } else {
-            moving = true;
         }
     }
 
@@ -1738,13 +1869,13 @@ void LibraryWindow::HandleLeftClick(float xDip, float yDip, bool shiftHeld) {
                 clickRipplePhase_ = 0.01f;
                 expandedGroupIdx_ = hz.groupIndex;
                 folderClosing_ = false;
-                if (hz.groupIndex >= 0 && hz.groupIndex < static_cast<int>(groups_.size())) {
-                    folderOriginRect_ = groups_[static_cast<size_t>(hz.groupIndex)].cardRect;
-                }
+                folderOriginRect_ = hz.rect;
+                folderOriginCornerRad_ = 14.0f;
                 selectedIdx_ = 0;
                 folderScrollY_ = 0.0f;
                 targetFolderScrollY_ = 0.0f;
                 folderAnim_ = 0.02f;
+                folderVel_ = 3.2f;
                 targetFolderAnim_ = 1.0f;
                 ComputeLayout();
                 StartAnimTimer();
@@ -1764,10 +1895,11 @@ void LibraryWindow::HandleLeftClick(float xDip, float yDip, bool shiftHeld) {
                     StartAnimTimer();
                     return;
                 }
-                std::vector<AppWindowInfo> wins = callbacks_.onGetAppWindows
+                bool multiInst = SupportsMultipleInstances(*hz.app);
+                std::vector<AppWindowInfo> wins = (multiInst && callbacks_.onGetAppWindows)
                     ? callbacks_.onGetAppWindows(hz.app->id)
                     : std::vector<AppWindowInfo>{};
-                if (wins.size() >= 2) {
+                if (multiInst && wins.size() >= 2) {
                     clickRippleRect_ = hz.rect;
                     clickRipplePhase_ = 0.01f;
                     StartAnimTimer();
@@ -1812,10 +1944,12 @@ void LibraryWindow::HandleLeftClick(float xDip, float yDip, bool shiftHeld) {
                     expandedGroupIdx_ = static_cast<int>(gi);
                     folderClosing_ = false;
                     folderOriginRect_ = r;
+                    folderOriginCornerRad_ = 32.0f;
                     selectedIdx_ = 0;
                     folderScrollY_ = 0.0f;
                     targetFolderScrollY_ = 0.0f;
                     folderAnim_ = 0.02f;
+                    folderVel_ = 3.0f;
                     targetFolderAnim_ = 1.0f;
                     ComputeLayout();
                     StartAnimTimer();

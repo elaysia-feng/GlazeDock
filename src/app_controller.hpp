@@ -6,10 +6,15 @@
 #include "icon_cache.hpp"
 #include "library_window.hpp"
 #include "render_device.hpp"
+#include "update_checker.hpp"
+#include "update_window.hpp"
 
 #include <windows.h>
 #include <cstdint>
+#include <mutex>
+#include <optional>
 #include <string>
+#include <thread>
 #include <unordered_map>
 #include <vector>
 
@@ -53,6 +58,11 @@ private:
     void OnToggleDesktopOnlyApps();
     void OnToggleFoldRunningIntoStack();
     void OnToggleAutoStart();
+    void OnCheckUpdates();
+    void StartUpdateCheck(bool manual);
+    void StartUpdateDownload();
+    void OnRestartAndApplyUpdate();
+    void SyncUpdateStatusText();
     void OnOpenTaskbarSettings();
     void OnResetDefaultPins();
     void ApplyImmersiveDesktop(bool enable);
@@ -97,6 +107,19 @@ private:
     DockWindow dockWindow_;
     LibraryWindow libraryWindow_;
     ControlCenterWindow controlCenterWindow_;
+    UpdateWindow updateWindow_;
+
+    std::thread updateWorker_;
+    std::mutex updateMutex_;
+    bool updateChecking_ = false;
+    bool updateDownloading_ = false;
+    bool updateManualReq_ = false;
+    std::optional<UpdateCheckResult> latestReleaseInfo_;
+    std::optional<UpdateCheckResult> pendingCheckResult_;
+    std::optional<UpdateDownloadResult> pendingDownloadResult_;
+    uint64_t pendingDlBytes_ = 0;
+    uint64_t pendingDlTotal_ = 0;
+    std::filesystem::path downloadedUpdateExe_;
 
     bool recovering_ = false;
     bool refreshTimerPending_ = false;

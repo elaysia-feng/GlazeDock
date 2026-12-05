@@ -254,7 +254,8 @@ std::wstring ExtractInstallDirPrefix(const std::wstring& normPath, bool isolated
     std::filesystem::path p(normPath);
     std::wstring fn = ToLowerWide(p.filename().wstring());
     // 严格限定仅对已知启动器壳程序开启安装目录族回退，防止 Office16 等同目录直启应用互相误匹配
-    if (fn != L"ksolaunch.exe" && fn != L"update.exe" && fn != L"squirrel.exe") {
+    if (fn != L"ksolaunch.exe" && fn != L"update.exe" &&
+        fn != L"squirrel.exe" && fn != L"uu_launcher.exe") {
         return {};
     }
     std::wstring parent = NormalizePath(p.parent_path().wstring());
@@ -281,11 +282,60 @@ std::wstring ExtractInstallDirPrefix(const std::wstring& normPath, bool isolated
 }
 
 bool IsIgnoredBackgroundServiceExe(const std::wstring& exeNameLower) {
-    return exeNameLower == L"clash-verge-service.exe" ||
-           exeNameLower == L"verge-mihomo.exe" ||
-           exeNameLower == L"verge-mihomo-alpha.exe" ||
-           exeNameLower == L"wpscloudsvr.exe" ||
-           exeNameLower == L"atlascore_amd64.exe";
+    static const std::unordered_set<std::wstring> kIgnoredExes = {
+        L"clash-verge-service.exe",
+        L"verge-mihomo.exe",
+        L"verge-mihomo-alpha.exe",
+        L"wpscloudsvr.exe",
+        L"atlascore_amd64.exe",
+        L"qqkit.exe",
+        L"crashpad_handler.exe",
+        L"crashpad_handler_x64.exe",
+        L"geminicrashpadhandler.exe",
+        L"promecefpluginhost.exe",
+        L"douyin_guard.exe",
+        L"douyin_tray.exe",
+        L"douyin_widget.exe",
+        L"weixinext.exe",
+        L"weixinupdate.exe",
+        L"jianyingprotray.exe",
+        L"ttdaemon.exe",
+        L"vehelper.exe",
+        L"uu_agent.exe",
+        L"uu_ball.exe",
+        L"uu_cloudsyn.exe",
+        L"uu_download.exe",
+        L"uu_translate.exe",
+        L"uu_neths_helper.exe",
+        L"todesk_service.exe",
+        L"extension-host.exe",
+        L"node_repl.exe"
+    };
+    return kIgnoredExes.count(exeNameLower) > 0;
+}
+
+bool IsNonTaskbarSystemClassName(const wchar_t* cls) {
+    if (!cls || cls[0] == L'\0') return false;
+    return _wcsicmp(cls, L"Progman") == 0 ||
+           _wcsicmp(cls, L"WorkerW") == 0 ||
+           _wcsicmp(cls, L"Shell_TrayWnd") == 0 ||
+           _wcsicmp(cls, L"Shell_SecondaryTrayWnd") == 0 ||
+           _wcsicmp(cls, L"NotifyIconOverflowWindow") == 0 ||
+           _wcsicmp(cls, L"TopLevelWindowForOverflowXamlIsland") == 0 ||
+           _wcsicmp(cls, L"Shell_InputSwitchTopLevelWindow") == 0 ||
+           _wcsicmp(cls, L"Windows.UI.Core.CoreWindow") == 0 ||
+           _wcsicmp(cls, L"IME") == 0 ||
+           _wcsicmp(cls, L"Default IME") == 0 ||
+           _wcsicmp(cls, L"MSCTFIME UI") == 0 ||
+           _wcsicmp(cls, L"SysShadow") == 0 ||
+           _wcsicmp(cls, L"tooltips_class32") == 0 ||
+           _wcsicmp(cls, L"Chrome_SystemMessageWindow") == 0 ||
+           _wcsicmp(cls, L"Intermediate D3D Window") == 0 ||
+           _wcsicmp(cls, L"DummyDWMListenerWindow") == 0 ||
+           _wcsicmp(cls, L"EdgeUiInputTopWndClass") == 0 ||
+           _wcsicmp(cls, L"QTrayIconMessageWindow") == 0 ||
+           _wcsicmp(cls, L"OleMainThreadWndClass") == 0 ||
+           _wcsicmp(cls, L"GDI+ Hook Window Class") == 0;
 }
 
 bool IsGenericExeName(const std::wstring& exeNameLower) {
@@ -316,28 +366,7 @@ struct EnumAllMatchCtx {
 
 BOOL CALLBACK EnumAllAppWindowsProc(HWND hwnd, LPARAM lParam) {
     auto* ctx = reinterpret_cast<EnumAllMatchCtx*>(lParam);
-    if (!IsWindowVisible(hwnd)) return TRUE;
-    if (GetWindow(hwnd, GW_OWNER) != nullptr) return TRUE;
-
-    LONG exStyle = GetWindowLongW(hwnd, GWL_EXSTYLE);
-    if ((exStyle & WS_EX_TOOLWINDOW) || (exStyle & WS_EX_NOACTIVATE)) return TRUE;
-
-    int cloaked = 0;
-    if (SUCCEEDED(DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, &cloaked, sizeof(cloaked))) && cloaked != 0) {
-        return TRUE;
-    }
-
-    RECT wr{};
-    long w = 0, h = 0;
-    bool iconic = (IsIconic(hwnd) != FALSE);
-    if (!iconic) {
-        if (!GetWindowRect(hwnd, &wr)) return TRUE;
-        w = wr.right - wr.left;
-        h = wr.bottom - wr.top;
-        if (w < 120 || h < 80) {
-            return TRUE;
-        }
-    }
+    if (!IsRealTaskbarAppWindow(hwnd, false)) return TRUE;
 
     DWORD pid = 0;
     GetWindowThreadProcessId(hwnd, &pid);
@@ -401,10 +430,6 @@ BOOL CALLBACK EnumAllAppWindowsProc(HWND hwnd, LPARAM lParam) {
 
     wchar_t titleBuf[256] = {};
     GetWindowTextW(hwnd, titleBuf, 256);
-    // 跳过无标题且尺寸较小的幽灵辅助窗/阴影窗，避免单窗应用误弹多窗选择器
-    if (!iconic && titleBuf[0] == L'\0' && (w < 300 || h < 200)) {
-        return TRUE;
-    }
     std::wstring title = titleBuf[0] != L'\0' ? titleBuf : std::filesystem::path(norm).stem().wstring();
 
     AppWindowInfo info;
@@ -425,6 +450,77 @@ BOOL CALLBACK EnumAllAppWindowsProc(HWND hwnd, LPARAM lParam) {
 }
 
 } // namespace
+
+bool IsIgnoredBackgroundServiceExeName(const std::wstring& exeNameLower) {
+    return IsIgnoredBackgroundServiceExe(exeNameLower);
+}
+
+std::wstring ExtractAppFamilyDirPrefix(const std::wstring& normPath, bool isolated) {
+    return ExtractInstallDirPrefix(normPath, isolated);
+}
+
+bool IsRealTaskbarAppWindow(HWND hwnd, bool allowOwnProcessForTest) {
+    if (!hwnd || !IsWindow(hwnd) || !IsWindowVisible(hwnd)) return false;
+
+    DWORD pid = 0;
+    GetWindowThreadProcessId(hwnd, &pid);
+    if (pid == 0 || (!allowOwnProcessForTest && pid == GetCurrentProcessId())) return false;
+
+    LONG exStyle = GetWindowLongW(hwnd, GWL_EXSTYLE);
+    if ((exStyle & WS_EX_TOOLWINDOW) || (exStyle & WS_EX_NOACTIVATE)) return false;
+    if ((exStyle & (WS_EX_LAYERED | WS_EX_TRANSPARENT)) == (WS_EX_LAYERED | WS_EX_TRANSPARENT)) {
+        return false;
+    }
+    if (exStyle & WS_EX_LAYERED) {
+        BYTE bAlpha = 255;
+        DWORD dwFlags = 0;
+        if (GetLayeredWindowAttributes(hwnd, nullptr, &bAlpha, &dwFlags) &&
+            (dwFlags & LWA_ALPHA) && bAlpha == 0) {
+            return false;
+        }
+    }
+
+    int cloaked = 0;
+    if (SUCCEEDED(DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, &cloaked, sizeof(cloaked))) && cloaked != 0) {
+        return false;
+    }
+
+    wchar_t cls[128] = {};
+    if (GetClassNameW(hwnd, cls, 128) > 0 && IsNonTaskbarSystemClassName(cls)) {
+        return false;
+    }
+
+    LONG style = GetWindowLongW(hwnd, GWL_STYLE);
+    bool hasTitle = (GetWindowTextLengthW(hwnd) > 0);
+    bool iconic = (IsIconic(hwnd) != FALSE);
+
+    if ((exStyle & WS_EX_APPWINDOW) == 0) {
+        HWND owner = GetWindow(hwnd, GW_OWNER);
+        if (owner != nullptr) {
+            if (IsWindowVisible(owner) || !hasTitle ||
+                (style & (WS_CAPTION | WS_THICKFRAME | WS_MINIMIZEBOX)) == 0) {
+                return false;
+            }
+        }
+    }
+
+    if (!iconic) {
+        RECT wr{};
+        if (!GetWindowRect(hwnd, &wr)) return false;
+        long w = wr.right - wr.left;
+        long h = wr.bottom - wr.top;
+        if (w < 120 || h < 80) return false;
+        if (MonitorFromRect(&wr, MONITOR_DEFAULTTONULL) == nullptr) return false;
+        if (!hasTitle && (style & WS_CAPTION) == 0 && (exStyle & WS_EX_APPWINDOW) == 0) {
+            return false;
+        }
+        if (!hasTitle && (w < 300 || h < 200)) {
+            return false;
+        }
+    }
+
+    return true;
+}
 
 std::string ClassifyApp(const std::string& nameUtf8, const std::string& targetPathUtf8) {
     std::string combined = ToLowerUtf8(nameUtf8 + " " + targetPathUtf8);
@@ -779,22 +875,29 @@ bool IsAppProcessRunning(const AppEntry& app, bool* outAnyElevated, bool allowOw
     if (snap == INVALID_HANDLE_VALUE) return false;
 
     DWORD selfPid = GetCurrentProcessId();
-    bool found = false;
-    bool elevated = false;
+    DWORD mySession = 0;
+    bool hasMySession = (ProcessIdToSessionId(selfPid, &mySession) != FALSE);
+    bool foundNonElevated = false;
+    bool foundElevated = false;
 
     PROCESSENTRY32W pe{};
     pe.dwSize = sizeof(pe);
     if (Process32FirstW(snap, &pe)) {
         do {
             if (pe.th32ProcessID == 0 || (!allowOwnProcessForTest && pe.th32ProcessID == selfPid)) continue;
+            if (hasMySession) {
+                DWORD procSession = 0;
+                if (ProcessIdToSessionId(pe.th32ProcessID, &procSession) && procSession != mySession) {
+                    continue; // 严格跳过 Session 0 系统服务进程及其他登录会话
+                }
+            }
             std::wstring fnLow = ToLowerWide(pe.szExeFile);
             if (IsIgnoredBackgroundServiceExe(fnLow)) continue;
 
             HANDLE hProc = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pe.th32ProcessID);
             if (!hProc) {
                 if (GetLastError() == ERROR_ACCESS_DENIED && allowExeMatch && fnLow == targetExe) {
-                    found = true;
-                    elevated = true;
+                    foundElevated = true;
                 }
                 continue;
             }
@@ -807,28 +910,43 @@ bool IsAppProcessRunning(const AppEntry& app, bool* outAnyElevated, bool allowOw
             }
 
             bool match = false;
-            if (!targetNorm.empty() && !fullNorm.empty() && fullNorm == targetNorm) {
-                match = true;
-            } else if (allowExeMatch && fnLow == targetExe) {
-                match = true;
-            } else if (!appDirPrefix.empty() && !fullNorm.empty() &&
-                       fullNorm.rfind(appDirPrefix + L"\\", 0) == 0) {
-                match = true;
+            std::wstring actualFn = fullNorm.empty() ? fnLow : ToLowerWide(std::filesystem::path(fullNorm).filename().wstring());
+            if (!IsIgnoredBackgroundServiceExe(actualFn)) {
+                if (isCodexStore) {
+                    if (actualFn == L"chatgpt.exe" ||
+                        (actualFn == L"codex.exe" && fullNorm.find(L"\\windowsapps\\openai.codex_") != std::wstring::npos)) {
+                        match = true;
+                    }
+                } else {
+                    if (!targetNorm.empty() && !fullNorm.empty() && fullNorm == targetNorm) {
+                        match = true;
+                    } else if (allowExeMatch && actualFn == targetExe) {
+                        match = true;
+                    } else if (!appDirPrefix.empty() && !fullNorm.empty() &&
+                               fullNorm.rfind(appDirPrefix + L"\\", 0) == 0) {
+                        match = true;
+                    }
+                }
             }
 
             if (match) {
-                found = true;
+                bool isElev = false;
                 HANDLE hTok = nullptr;
                 if (OpenProcessToken(hProc, TOKEN_QUERY, &hTok)) {
                     TOKEN_ELEVATION te{};
                     DWORD retLen = 0;
                     if (GetTokenInformation(hTok, TokenElevation, &te, sizeof(te), &retLen) &&
                         te.TokenIsElevated != 0) {
-                        elevated = true;
+                        isElev = true;
                     }
                     CloseHandle(hTok);
                 } else if (GetLastError() == ERROR_ACCESS_DENIED) {
-                    elevated = true;
+                    isElev = true;
+                }
+                if (isElev) {
+                    foundElevated = true;
+                } else {
+                    foundNonElevated = true;
                 }
             }
             CloseHandle(hProc);
@@ -836,7 +954,8 @@ bool IsAppProcessRunning(const AppEntry& app, bool* outAnyElevated, bool allowOw
     }
 
     CloseHandle(snap);
-    if (outAnyElevated) *outAnyElevated = elevated;
+    bool found = (foundNonElevated || foundElevated);
+    if (outAnyElevated) *outAnyElevated = (foundElevated && !foundNonElevated);
     return found;
 }
 
@@ -904,22 +1023,8 @@ std::vector<AppWindowInfo> FindConsoleHostWindows(const std::wstring& shellExeLo
 
     EnumWindows([](HWND hwnd, LPARAM lp) -> BOOL {
         auto* c = reinterpret_cast<ConsoleEnumCtx*>(lp);
-        if (!IsWindowVisible(hwnd)) return TRUE;
-        if (GetWindow(hwnd, GW_OWNER) != nullptr) return TRUE;
-        LONG ex = GetWindowLongW(hwnd, GWL_EXSTYLE);
-        if ((ex & WS_EX_TOOLWINDOW) || (ex & WS_EX_NOACTIVATE)) return TRUE;
-
-        int cloaked = 0;
-        if (SUCCEEDED(DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, &cloaked, sizeof(cloaked))) && cloaked != 0) {
-            return TRUE;
-        }
+        if (!IsRealTaskbarAppWindow(hwnd, false)) return TRUE;
         bool iconic = (IsIconic(hwnd) != FALSE);
-        if (!iconic) {
-            RECT wr{};
-            if (!GetWindowRect(hwnd, &wr) || (wr.right - wr.left) < 120 || (wr.bottom - wr.top) < 80) {
-                return TRUE;
-            }
-        }
 
         DWORD pid = 0;
         GetWindowThreadProcessId(hwnd, &pid);
@@ -1004,20 +1109,8 @@ std::vector<AppWindowInfo> FindAppWindowsForEntry(const AppEntry& app) {
         };
         EnumWindows([](HWND hwnd, LPARAM lp) -> BOOL {
             auto* c = reinterpret_cast<PwaCtx*>(lp);
-            if (!IsWindowVisible(hwnd) || GetWindow(hwnd, GW_OWNER) != nullptr) return TRUE;
-            LONG ex = GetWindowLongW(hwnd, GWL_EXSTYLE);
-            if ((ex & WS_EX_TOOLWINDOW) || (ex & WS_EX_NOACTIVATE)) return TRUE;
-            int cloaked = 0;
-            if (SUCCEEDED(DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, &cloaked, sizeof(cloaked))) && cloaked != 0) {
-                return TRUE;
-            }
+            if (!IsRealTaskbarAppWindow(hwnd, false)) return TRUE;
             bool iconic = (IsIconic(hwnd) != FALSE);
-            if (!iconic) {
-                RECT wr{};
-                if (!GetWindowRect(hwnd, &wr) || (wr.right - wr.left) < 120 || (wr.bottom - wr.top) < 80) {
-                    return TRUE;
-                }
-            }
             DWORD pid = 0;
             GetWindowThreadProcessId(hwnd, &pid);
             if (pid == 0 || pid == GetCurrentProcessId()) return TRUE;
@@ -1068,9 +1161,7 @@ std::vector<AppWindowInfo> FindAppWindowsForEntry(const AppEntry& app) {
             } cctx{GetForegroundWindow(), {}};
             EnumWindows([](HWND hwnd, LPARAM lp) -> BOOL {
                 auto* c = reinterpret_cast<CodexCtx*>(lp);
-                if (!IsWindowVisible(hwnd) || GetWindow(hwnd, GW_OWNER) != nullptr) return TRUE;
-                LONG ex = GetWindowLongW(hwnd, GWL_EXSTYLE);
-                if ((ex & WS_EX_TOOLWINDOW) || (ex & WS_EX_NOACTIVATE)) return TRUE;
+                if (!IsRealTaskbarAppWindow(hwnd, false)) return TRUE;
                 wchar_t title[256] = {};
                 GetWindowTextW(hwnd, title, 256);
                 std::string tLow = ToLowerUtf8(WideToUtf8(title));
@@ -1299,16 +1390,23 @@ bool ActivateSpecificWindow(HWND hwnd) {
         ShowWindow(hwnd, SW_RESTORE);
     } else if (!IsWindowVisible(hwnd)) {
         ShowWindow(hwnd, SW_SHOW);
-        if (!IsZoomed(hwnd)) {
-            ShowWindow(hwnd, SW_SHOWNORMAL);
-        }
-    } else {
-        ShowWindow(hwnd, SW_SHOW);
     }
 
     BringWindowToTop(hwnd);
     SetForegroundWindow(hwnd);
-    SwitchToThisWindow(hwnd, TRUE);
+    if (GetForegroundWindow() != hwnd) {
+        SwitchToThisWindow(hwnd, TRUE);
+    }
+    if (GetForegroundWindow() != hwnd) {
+        bool wasTopmost = (GetWindowLongPtrW(hwnd, GWL_EXSTYLE) & WS_EX_TOPMOST) != 0;
+        if (!wasTopmost) {
+            SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0,
+                         SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
+            SetWindowPos(hwnd, HWND_NOTOPMOST, 0, 0, 0, 0,
+                         SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
+        }
+        SetForegroundWindow(hwnd);
+    }
 
     if (attTgt) AttachThreadInput(curTid, targetTid, FALSE);
     if (attFg) AttachThreadInput(curTid, fgTid, FALSE);
@@ -1403,15 +1501,30 @@ bool LaunchApp(AppEntry& app) {
 }
 
 AppActivateResult ActivateOrToggleAppEx(AppEntry& app, bool allowMinimizeIfActive) {
-    // 第一层：查找当前可见顶层窗口
+    // 第一层：查找当前可见的真实任务栏应用窗口
     auto windows = FindAppWindowsForEntry(app);
     if (!windows.empty()) {
-        HWND targetHwnd = windows[0].hwnd;
         HWND fg = GetForegroundWindow();
-        bool isTargetFg = (fg == targetHwnd) || (fg && GetAncestor(fg, GA_ROOTOWNER) == targetHwnd);
-        if (allowMinimizeIfActive && isTargetFg && !IsIconic(targetHwnd)) {
-            ShowWindow(targetHwnd, SW_MINIMIZE);
-            return AppActivateResult::Minimized;
+        HWND targetHwnd = nullptr;
+        for (const auto& w : windows) {
+            bool isTargetFg = (fg == w.hwnd) || (fg && GetAncestor(fg, GA_ROOTOWNER) == w.hwnd);
+            if (isTargetFg) {
+                if (allowMinimizeIfActive && !IsIconic(w.hwnd)) {
+                    ShowWindow(w.hwnd, SW_MINIMIZE);
+                    return AppActivateResult::Minimized;
+                }
+                targetHwnd = w.hwnd;
+                break;
+            }
+        }
+        if (!targetHwnd) {
+            for (const auto& w : windows) {
+                if (!w.isMinimized) {
+                    targetHwnd = w.hwnd;
+                    break;
+                }
+            }
+            if (!targetHwnd) targetHwnd = windows[0].hwnd;
         }
         if (ActivateSpecificWindow(targetHwnd)) {
             app.launchCount += 1;
@@ -1420,27 +1533,38 @@ AppActivateResult ActivateOrToggleAppEx(AppEntry& app, bool allowMinimizeIfActiv
         }
     }
 
-    // 第二层：唤醒隐藏在系统托盘但仍持有主窗口句柄的应用（零新进程直唤）
-    auto hiddenWindows = FindHiddenAppWindowsForEntry(app);
-    for (const auto& hw : hiddenWindows) {
-        if (ActivateSpecificWindow(hw.hwnd)) {
-            app.launchCount += 1;
-            app.lastLaunchTime = NowUnixSeconds();
-            return AppActivateResult::Activated;
-        }
-    }
-
-    // 第三层：对单实例应用检测是否已在后台运行，防止重复启动报错或触发无谓 UAC
-    bool anyElevated = false;
-    if (!SupportsMultipleInstances(app) && IsAppProcessRunning(app, &anyElevated)) {
-        if (anyElevated) {
+    // 第二层：后台托盘 / 单实例应用原生态唤醒
+    // 对普通权限运行中的单实例应用（如 QQ / 微信 / Clash Verge / Steam / Electron / Qt），直接触发原快捷方式
+    // 让应用官方单实例 IPC 完整唤醒重绘主窗口，避免强行外部 SW_SHOW 显示未就绪空白辅助窗
+    bool allElevatedInSession = false;
+    if (!SupportsMultipleInstances(app) && IsAppProcessRunning(app, &allElevatedInSession)) {
+        if (allElevatedInSession) {
+            auto hiddenWindows = FindHiddenAppWindowsForEntry(app);
+            for (const auto& hw : hiddenWindows) {
+                if (ActivateSpecificWindow(hw.hwnd)) {
+                    app.launchCount += 1;
+                    app.lastLaunchTime = NowUnixSeconds();
+                    return AppActivateResult::Activated;
+                }
+            }
             return AppActivateResult::ElevatedTrayBlocked;
         }
-        return LaunchNewAppInstance(app) ? AppActivateResult::Activated : AppActivateResult::Failed;
+        if (LaunchNewAppInstance(app, false)) {
+            return AppActivateResult::Activated;
+        }
+        auto hiddenWindows = FindHiddenAppWindowsForEntry(app);
+        for (const auto& hw : hiddenWindows) {
+            if (ActivateSpecificWindow(hw.hwnd)) {
+                app.launchCount += 1;
+                app.lastLaunchTime = NowUnixSeconds();
+                return AppActivateResult::Activated;
+            }
+        }
+        return AppActivateResult::Failed;
     }
 
-    // 第四层：应用尚未运行，或本身支持多实例
-    return LaunchNewAppInstance(app) ? AppActivateResult::LaunchedNew : AppActivateResult::Failed;
+    // 第三层：应用尚未运行，或本身支持多实例（点击空白未开窗的多实例应用启动新实例）
+    return LaunchNewAppInstance(app, false) ? AppActivateResult::LaunchedNew : AppActivateResult::Failed;
 }
 
 bool ActivateOrToggleApp(AppEntry& app, bool allowMinimizeIfActive) {

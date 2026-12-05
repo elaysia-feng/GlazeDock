@@ -17,17 +17,34 @@ constexpr float kPanelW = 368.0f;
 constexpr float kPanelH = 376.0f;
 constexpr float kPi = 3.14159265f;
 
-float EaseOutCubic(float t) {
-    float u = 1.0f - std::clamp(t, 0.0f, 1.0f);
-    return 1.0f - u * u * u;
-}
-
 float EaseOutBack(float t) {
     t = std::clamp(t, 0.0f, 1.0f);
     float u = t - 1.0f;
     constexpr float c1 = 1.35f;
     constexpr float c3 = c1 + 1.0f;
     return std::clamp(1.0f + c3 * u * u * u + c1 * u * u, 0.0f, 1.05f);
+}
+
+bool StepSpringCc(float& pos, float& vel, float target, float stiffness, float damping, float dt) {
+    if (std::abs(target - pos) <= 0.002f && std::abs(vel) <= 0.008f) {
+        pos = target;
+        vel = 0.0f;
+        return false;
+    }
+    constexpr int kSub = 2;
+    float sdt = dt / static_cast<float>(kSub);
+    for (int s = 0; s < kSub; ++s) {
+        float acc = stiffness * (target - pos) - damping * vel;
+        vel += acc * sdt;
+        pos += vel * sdt;
+    }
+    pos = std::clamp(pos, 0.0f, 1.08f);
+    if (std::abs(target - pos) <= 0.002f && std::abs(vel) <= 0.008f) {
+        pos = target;
+        vel = 0.0f;
+        return false;
+    }
+    return true;
 }
 
 bool PointIn(const D2D1_RECT_F& r, float x, float y, float pad = 0.0f) {
@@ -201,7 +218,7 @@ void ControlCenterWindow::ShowAtAnchor(const RECT& anchorScreenRectPx, bool show
         RECT capRectPx{posX, posY, posX + winW, posY + winH};
         ComPtr<ID2D1Bitmap1> rawBg = CaptureScreenOrWallpaperBitmap(ctx, device_->WicFactory(), capRectPx);
         if (rawBg) {
-            blurredBg_ = CreateBlurredBitmap(ctx, rawBg.Get(), 9.5f, 1.42f);
+            blurredBg_ = CreateBlurredBitmap(ctx, rawBg.Get(), 13.5f, 1.65f);
         }
     }
 
@@ -210,6 +227,7 @@ void ControlCenterWindow::ShowAtAnchor(const RECT& anchorScreenRectPx, bool show
     pressedHit_ = -1;
     draggingSlider_ = 0;
     trackingMouse_ = false;
+    anchorBiasX_ = std::clamp(static_cast<float>(anchorCx - posX) / scale, 48.0f, kPanelW - 48.0f);
     for (int i = 0; i < 6; ++i) {
         tileHoverAnim_[i] = 0.0f;
         tilePressAnim_[i] = 0.0f;
@@ -224,12 +242,14 @@ void ControlCenterWindow::ShowAtAnchor(const RECT& anchorScreenRectPx, bool show
 
     if (showWindow) {
         openAnim_ = 0.04f;
+        openVel_ = 2.8f;
         ShowWindow(hwnd_, SW_SHOW);
         SetForegroundWindow(hwnd_);
         SetFocus(hwnd_);
         StartAnimTimer();
     } else {
         openAnim_ = 1.0f;
+        openVel_ = 0.0f;
     }
 }
 
@@ -296,12 +316,14 @@ void ControlCenterWindow::StepAnimations() {
     lastTickMs_ = now;
 
     bool moving = false;
-    if (!hiding_ && openAnim_ < 1.0f) {
-        openAnim_ = std::min(1.0f, openAnim_ + dt / 0.22f);
-        moving = true;
-    } else if (hiding_ && openAnim_ > 0.0f) {
-        openAnim_ = std::max(0.0f, openAnim_ - dt / 0.16f);
-        moving = true;
+    if (!hiding_) {
+        if (StepSpringCc(openAnim_, openVel_, 1.0f, 380.0f, 31.0f, dt)) {
+            moving = true;
+        }
+    } else {
+        if (StepSpringCc(openAnim_, openVel_, 0.0f, 460.0f, 39.0f, dt)) {
+            moving = true;
+        }
     }
 
     if (hiding_ && openAnim_ <= 0.005f) {
@@ -587,15 +609,15 @@ void ControlCenterWindow::Render() {
 
     EnsureResources(ctx);
 
-    float tLin = std::clamp(openAnim_, 0.0f, 1.0f);
-    float ease = hiding_ ? EaseOutCubic(tLin) : EaseOutBack(tLin);
-    float alpha = std::clamp(tLin * 1.4f, 0.0f, 1.0f);
+    float tLin = std::clamp(openAnim_, 0.0f, 1.06f);
+    float ease = tLin;
+    float alpha = std::clamp(tLin * 1.45f, 0.0f, 1.0f);
 
-    if (tLin < 0.999f) {
-        float sc = 0.92f + 0.08f * ease;
-        float offY = (1.0f - ease) * 18.0f;
+    if (std::abs(tLin - 1.0f) > 0.002f) {
+        float sc = 0.90f + 0.10f * ease;
+        float offY = (1.0f - ease) * 20.0f;
         ctx->SetTransform(
-            D2D1::Matrix3x2F::Scale(sc, sc, D2D1::Point2F(kPanelW * 0.5f, kPanelH)) *
+            D2D1::Matrix3x2F::Scale(sc, sc, D2D1::Point2F(anchorBiasX_, kPanelH)) *
             D2D1::Matrix3x2F::Translation(0.0f, offY));
     }
 

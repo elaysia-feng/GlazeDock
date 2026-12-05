@@ -3,6 +3,7 @@
 #include "config_store.hpp"
 #include "fullscreen_monitor.hpp"
 #include "resource.h"
+#include "update_version.hpp"
 #include "utf_util.hpp"
 
 #include <shellapi.h>
@@ -19,6 +20,9 @@ constexpr UINT_PTR kDebounceTimerId = 3001;
 constexpr UINT kMsgRescanAsync = WM_APP + 10;
 constexpr UINT kMsgTrayCallback = WM_APP + 11;
 constexpr UINT kMsgQuitGraceful = WM_APP + 12;
+constexpr UINT kMsgUpdateChecked = WM_APP + 13;
+constexpr UINT kMsgUpdateProgress = WM_APP + 14;
+constexpr UINT kMsgUpdateDownloaded = WM_APP + 15;
 constexpr UINT kTrayIconId = 1;
 
 constexpr UINT kCmdTrayOpenLib = 4001;
@@ -31,6 +35,7 @@ constexpr UINT kCmdTrayToggleDesktopOnly = 4007;
 constexpr UINT kCmdTrayResetPins = 4008;
 constexpr UINT kCmdTrayFoldRunning = 4009;
 constexpr UINT kCmdTrayToggleAutoStart = 4010;
+constexpr UINT kCmdTrayCheckUpdates = 4011;
 
 // 查找 Windows 桌面图标宿主窗口 SHELLDLL_DefView（不影响下层 Wallpaper Engine 动态壁纸）
 HWND FindDesktopDefViewWindow() {
@@ -137,6 +142,9 @@ HICON CreateGlazeDockTrayIcon(HINSTANCE hInst) {
 AppController* AppController::instance_ = nullptr;
 
 AppController::~AppController() {
+    if (updateWorker_.joinable()) {
+        updateWorker_.join();
+    }
     if (fgEventHook_) { UnhookWinEvent(fgEventHook_); fgEventHook_ = nullptr; }
     if (minStartHook_) { UnhookWinEvent(minStartHook_); minStartHook_ = nullptr; }
     if (minEndHook_) { UnhookWinEvent(minEndHook_); minEndHook_ = nullptr; }
@@ -144,6 +152,7 @@ AppController::~AppController() {
     if (destroyHook_) { UnhookWinEvent(destroyHook_); destroyHook_ = nullptr; }
     if (showHook_) { UnhookWinEvent(showHook_); showHook_ = nullptr; }
     RestoreImmersiveDesktop();
+    updateWindow_.Destroy();
     controlCenterWindow_.Destroy();
     libraryWindow_.Destroy();
     dockWindow_.Destroy();
@@ -231,7 +240,7 @@ int AppController::Run(HINSTANCE hInst) {
     dockCb.onActivateWindow = [this](HWND hwnd) { OnActivateWindow(hwnd); };
     dockCb.onMinimizeOrRestoreApp = [this](const std::string& id) { OnMinimizeOrRestoreApp(id); };
     dockCb.onCloseApp = [this](const std::string& id) { OnCloseApp(id); };
-    dockCb.onOpenLibrary = [this]() { libraryWindow_.Toggle(); };
+    dockCb.onOpenLibrary = [this](const RECT& originRect) { libraryWindow_.Toggle(&originRect); };
     dockCb.onOpenRunningApps = [this](const RECT& originRect) { libraryWindow_.ToggleRunningApps(originRect); };
     dockCb.onOpenControlCenter = [this](const RECT& anchorRect) { controlCenterWindow_.ToggleAtAnchor(anchorRect); };
     dockCb.onPinnedOrderChanged = [this](const std::vector<std::string>& order) { OnPinnedOrderChanged(order); };
@@ -246,6 +255,7 @@ int AppController::Run(HINSTANCE hInst) {
     dockCb.onOpenConfigDir = [this]() { OnOpenConfigDir(); };
     dockCb.onResetDefaultPins = [this]() { OnResetDefaultPins(); };
     dockCb.onToggleAutoStart = [this]() { OnToggleAutoStart(); };
+    dockCb.onCheckUpdates = [this]() { OnCheckUpdates(); };
     dockCb.onExitApp = [this]() { PostQuitMessage(0); };
     dockCb.onDeviceLost = [this]() { RecoverGraphicsDevice(); };
 
@@ -264,6 +274,9 @@ int AppController::Run(HINSTANCE hInst) {
     libCb.onSetHidden = [this](const std::string& id, bool hidden) { OnSetHidden(id, hidden); };
     libCb.onTogglePin = [this](const std::string& id, bool pin) { OnTogglePin(id, pin); };
     libCb.onOpenFileLocation = [this](const std::string& id) { OnOpenFileLocation(id); };
+    libCb.onVisibilityChanged = [this](bool libOpen, bool runOpen) {
+        dockWindow_.SetFolderOpenState(libOpen, runOpen);
+    };
     libCb.onDeviceLost = [this]() { RecoverGraphicsDevice(); };
 
     if (!libraryWindow_.Create(hInst_, renderDevice_, iconCache_, std::move(libCb))) {
@@ -276,6 +289,31 @@ int AppController::Run(HINSTANCE hInst) {
     if (!controlCenterWindow_.Create(hInst_, renderDevice_, std::move(ccCb))) {
         return 1;
     }
+
+    UpdateWindow::Callbacks updCb;
+    updCb.onCheckNow = [this]() { StartUpdateCheck(true); };
+    updCb.onStartDownload = [this]() { StartUpdateDownload(); };
+    updCb.onRestartAndApply = [this]() { OnRestartAndApplyUpdate(); };
+    updCb.onDeviceLost = [this]() { RecoverGraphicsDevice(); };
+    if (!updateWindow_.Create(hInst_, renderDevice_, std::move(updCb))) {
+        return 1;
+    }
+
+    std::wstring cachedVer = CachedLatestVersion();
+    if (!cachedVer.empty()) {
+        auto cmp = CompareReleaseVersions(cachedVer, GLAZEDOCK_VERSION);
+        if (cmp && *cmp > 0) {
+            UpdateCheckResult pre;
+            pre.succeeded = true;
+            pre.hasUpdate = true;
+            pre.latestVersion = cachedVer;
+            pre.exeUrl = L"https://github.com/elaysia-feng/GlazeDock/releases/download/v" + cachedVer + L"/GlazeDock.exe";
+            pre.shaSumsUrl = L"https://github.com/elaysia-feng/GlazeDock/releases/download/v" + cachedVer + L"/SHA256SUMS.txt";
+            pre.releaseNotes = L"检测到缓存的新版本 v" + cachedVer + L"，点击「立即下载更新」可获取完整更新说明并校验证书安装。";
+            latestReleaseInfo_ = std::move(pre);
+        }
+    }
+    SyncUpdateStatusText();
 
     libraryWindow_.SetConfig(&config_);
     dockWindow_.SetImmersiveEnabled(config_.immersiveMode);
@@ -317,6 +355,7 @@ int AppController::Run(HINSTANCE hInst) {
         WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
 
     RefreshDynamicState();
+    StartUpdateCheck(false);
 
     MSG msg{};
     while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
@@ -452,6 +491,81 @@ LRESULT AppController::HandleHostMessage(UINT msg, WPARAM wParam, LPARAM lParam)
         case kMsgQuitGraceful:
             PostQuitMessage(0);
             return 0;
+        case kMsgUpdateChecked: {
+            std::optional<UpdateCheckResult> res;
+            {
+                std::lock_guard<std::mutex> lock(updateMutex_);
+                res = std::move(pendingCheckResult_);
+                pendingCheckResult_.reset();
+            }
+            updateChecking_ = false;
+            bool wasManual = updateManualReq_;
+            updateManualReq_ = false;
+            if (!res) return 0;
+
+            if (!res->succeeded) {
+                SyncUpdateStatusText();
+                if (wasManual || updateWindow_.IsVisible()) {
+                    updateWindow_.SetErrorState(res->error);
+                    if (!updateWindow_.IsVisible()) updateWindow_.Show(true);
+                }
+                return 0;
+            }
+
+            if (res->hasUpdate) {
+                latestReleaseInfo_ = *res;
+                CacheLatestVersion(res->latestVersion);
+                SyncUpdateStatusText();
+                if (wasManual || updateWindow_.IsVisible()) {
+                    updateWindow_.SetAvailableState(res->latestVersion, res->releaseNotes);
+                    if (!updateWindow_.IsVisible()) updateWindow_.Show(true);
+                } else {
+                    dockWindow_.ShowStatusToast(L"发现 GlazeDock 新版本 v" + res->latestVersion + L" · 右键菜单可更新");
+                }
+            } else {
+                latestReleaseInfo_.reset();
+                CacheLatestVersion({});
+                SyncUpdateStatusText();
+                if (wasManual || updateWindow_.IsVisible()) {
+                    updateWindow_.SetUpToDateState(res->latestVersion);
+                    if (!updateWindow_.IsVisible()) updateWindow_.Show(true);
+                }
+            }
+            return 0;
+        }
+        case kMsgUpdateProgress: {
+            uint64_t dl = 0, tot = 0;
+            {
+                std::lock_guard<std::mutex> lock(updateMutex_);
+                dl = pendingDlBytes_;
+                tot = pendingDlTotal_;
+            }
+            if (updateDownloading_ && latestReleaseInfo_) {
+                updateWindow_.SetDownloadingState(latestReleaseInfo_->latestVersion, dl, tot);
+            }
+            return 0;
+        }
+        case kMsgUpdateDownloaded: {
+            std::optional<UpdateDownloadResult> res;
+            {
+                std::lock_guard<std::mutex> lock(updateMutex_);
+                res = std::move(pendingDownloadResult_);
+                pendingDownloadResult_.reset();
+            }
+            updateDownloading_ = false;
+            SyncUpdateStatusText();
+            if (!res) return 0;
+
+            if (res->succeeded) {
+                downloadedUpdateExe_ = res->downloadedExePath;
+                updateWindow_.SetReadyToInstallState(res->version, res->sha256Verified);
+                if (!updateWindow_.IsVisible()) updateWindow_.Show(true);
+            } else {
+                updateWindow_.SetErrorState(res->error);
+                if (!updateWindow_.IsVisible()) updateWindow_.Show(true);
+            }
+            return 0;
+        }
         case kMsgTrayCallback: {
             UINT evt = LOWORD(lParam);
             if (evt == WM_LBUTTONUP || evt == WM_LBUTTONDBLCLK) {
@@ -487,6 +601,7 @@ void AppController::RefreshDynamicState() {
         if (topOverlay != nullptr) {
             if (libraryWindow_.IsVisible()) libraryWindow_.YieldBelowWindow(topOverlay);
             if (controlCenterWindow_.IsVisible()) controlCenterWindow_.YieldBelowWindow(topOverlay);
+            if (updateWindow_.IsVisible()) updateWindow_.YieldBelowWindow(topOverlay);
         } else {
             WindowOcclusionState occ = GetForegroundOcclusionState(monRect, capRect);
             dockWindow_.SetOcclusionState(occ);
@@ -558,6 +673,7 @@ void AppController::RecoverGraphicsDevice() {
         dockWindow_.RecreateSurface();
         libraryWindow_.RecreateSurface();
         controlCenterWindow_.RecreateSurface();
+        updateWindow_.RecreateSurface();
         RefreshDockData();
     }
 
@@ -879,6 +995,147 @@ void AppController::OnOpenTaskbarSettings() {
     ShellExecuteW(nullptr, L"open", L"ms-settings:taskbar", nullptr, nullptr, SW_SHOWNORMAL);
 }
 
+void AppController::SyncUpdateStatusText() {
+    if (updateChecking_) {
+        dockWindow_.SetUpdateStatusLabel(L"检查中");
+    } else if (updateDownloading_) {
+        dockWindow_.SetUpdateStatusLabel(L"下载中");
+    } else if (!downloadedUpdateExe_.empty() && latestReleaseInfo_) {
+        dockWindow_.SetUpdateStatusLabel(L"v" + latestReleaseInfo_->latestVersion + L" 就绪");
+    } else if (latestReleaseInfo_ && latestReleaseInfo_->hasUpdate) {
+        dockWindow_.SetUpdateStatusLabel(L"新版本 v" + latestReleaseInfo_->latestVersion);
+    } else {
+        dockWindow_.SetUpdateStatusLabel({});
+    }
+}
+
+void AppController::OnCheckUpdates() {
+    if (updateDownloading_ && latestReleaseInfo_) {
+        uint64_t dl = 0, tot = 0;
+        {
+            std::lock_guard<std::mutex> lock(updateMutex_);
+            dl = pendingDlBytes_;
+            tot = pendingDlTotal_;
+        }
+        updateWindow_.SetDownloadingState(latestReleaseInfo_->latestVersion, dl, tot);
+        updateWindow_.Show(true);
+        return;
+    }
+    if (!downloadedUpdateExe_.empty() && latestReleaseInfo_) {
+        updateWindow_.SetReadyToInstallState(latestReleaseInfo_->latestVersion, true);
+        updateWindow_.Show(true);
+        return;
+    }
+    StartUpdateCheck(true);
+}
+
+void AppController::StartUpdateCheck(bool manual) {
+    if (updateChecking_) {
+        if (manual) {
+            updateManualReq_ = true;
+            updateWindow_.SetCheckingState();
+            updateWindow_.Show(true);
+        }
+        return;
+    }
+    if (updateDownloading_) return;
+    if (!manual && !IsUpdateCheckDueToday()) return;
+
+    if (updateWorker_.joinable()) {
+        updateWorker_.join();
+    }
+    RecordUpdateCheckToday();
+    updateChecking_ = true;
+    updateManualReq_ = manual;
+    SyncUpdateStatusText();
+
+    if (manual) {
+        updateWindow_.SetCheckingState();
+        updateWindow_.Show(true);
+    }
+
+    HWND target = hostHwnd_;
+    try {
+        updateWorker_ = std::thread([this, target]() {
+            UpdateCheckResult res = CheckLatestRelease();
+            {
+                std::lock_guard<std::mutex> lock(updateMutex_);
+                pendingCheckResult_ = std::move(res);
+            }
+            PostMessageW(target, kMsgUpdateChecked, 0, 0);
+        });
+    } catch (...) {
+        updateChecking_ = false;
+        SyncUpdateStatusText();
+        if (manual) {
+            updateWindow_.SetErrorState(L"无法启动后台更新检测线程。");
+            updateWindow_.Show(true);
+        }
+    }
+}
+
+void AppController::StartUpdateDownload() {
+    if (updateDownloading_ || updateChecking_) return;
+    if (!latestReleaseInfo_ || !latestReleaseInfo_->hasUpdate) {
+        StartUpdateCheck(true);
+        return;
+    }
+
+    if (updateWorker_.joinable()) {
+        updateWorker_.join();
+    }
+    updateDownloading_ = true;
+    {
+        std::lock_guard<std::mutex> lock(updateMutex_);
+        pendingDlBytes_ = 0;
+        pendingDlTotal_ = 0;
+    }
+    SyncUpdateStatusText();
+    updateWindow_.SetDownloadingState(latestReleaseInfo_->latestVersion, 0, 0);
+    if (!updateWindow_.IsVisible()) updateWindow_.Show(true);
+
+    UpdateCheckResult infoCopy = *latestReleaseInfo_;
+    HWND target = hostHwnd_;
+    try {
+        updateWorker_ = std::thread([this, target, infoCopy]() {
+            ULONGLONG lastPostMs = 0;
+            UpdateDownloadResult res = DownloadVerifiedUpdate(
+                infoCopy,
+                [this, target, &lastPostMs](uint64_t dl, uint64_t tot) {
+                    {
+                        std::lock_guard<std::mutex> lock(updateMutex_);
+                        pendingDlBytes_ = dl;
+                        pendingDlTotal_ = tot;
+                    }
+                    ULONGLONG now = GetTickCount64();
+                    if (now - lastPostMs >= 50 || (tot > 0 && dl >= tot)) {
+                        lastPostMs = now;
+                        PostMessageW(target, kMsgUpdateProgress, 0, 0);
+                    }
+                });
+            {
+                std::lock_guard<std::mutex> lock(updateMutex_);
+                pendingDownloadResult_ = std::move(res);
+            }
+            PostMessageW(target, kMsgUpdateDownloaded, 0, 0);
+        });
+    } catch (...) {
+        updateDownloading_ = false;
+        SyncUpdateStatusText();
+        updateWindow_.SetErrorState(L"无法启动后台下载线程。");
+    }
+}
+
+void AppController::OnRestartAndApplyUpdate() {
+    if (downloadedUpdateExe_.empty()) return;
+    std::wstring errW;
+    if (ApplyDownloadedUpdateAndRestart(downloadedUpdateExe_, errW)) {
+        PostQuitMessage(0);
+    } else {
+        updateWindow_.SetErrorState(errW);
+    }
+}
+
 void AppController::InitTrayIcon() {
     if (!hostHwnd_ || trayAdded_) return;
     if (!trayIcon_) {
@@ -931,6 +1188,14 @@ void AppController::ShowTrayMenu() {
     AppendMenuW(menu, MF_STRING, kCmdTrayResetPins, L"恢复默认常用固定布局 (14 项)");
     AppendMenuW(menu, MF_STRING, kCmdTrayRescan, L"重新扫描应用");
     AppendMenuW(menu, MF_STRING, kCmdTrayOpenConfig, L"打开配置目录");
+    {
+        std::wstring updLabel = L"检查更新\t当前 v";
+        updLabel += GLAZEDOCK_VERSION;
+        if (updateChecking_) updLabel += L" · 检查中";
+        else if (updateDownloading_) updLabel += L" · 下载中";
+        else if (latestReleaseInfo_ && latestReleaseInfo_->hasUpdate) updLabel += L" · 新版本";
+        AppendMenuW(menu, MF_STRING, kCmdTrayCheckUpdates, updLabel.c_str());
+    }
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(menu, MF_STRING, kCmdTrayExit, L"退出 GlazeDock");
 
@@ -969,6 +1234,9 @@ void AppController::ShowTrayMenu() {
             break;
         case kCmdTrayOpenConfig:
             OnOpenConfigDir();
+            break;
+        case kCmdTrayCheckUpdates:
+            OnCheckUpdates();
             break;
         case kCmdTrayExit:
             PostQuitMessage(0);

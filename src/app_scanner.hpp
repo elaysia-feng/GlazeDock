@@ -40,6 +40,15 @@ bool SupportsMultipleInstances(const AppEntry& app);
 // 检测应用主进程是否已在后台运行（通过 Toolhelp 枚举，可识别提权管理员进程）
 bool IsAppProcessRunning(const AppEntry& app, bool* outAnyElevated = nullptr, bool allowOwnProcessForTest = false);
 
+// 判断窗口是否为 Windows 任务栏级别的真实可交互顶层应用窗口（过滤 0 透明度、屏外、阴影、IME 与内部辅助窗）
+bool IsRealTaskbarAppWindow(HWND hwnd, bool allowOwnProcessForTest = false);
+
+// 判断进程镜像文件名是否属于后台守护/崩溃上报/辅助服务程序（两端共用，避免误判运行态）
+bool IsIgnoredBackgroundServiceExeName(const std::wstring& exeNameLower);
+
+// 提取支持目录族归属识别的启动器安装目录前缀（如 ksolaunch / update / squirrel / uu_launcher）
+std::wstring ExtractAppFamilyDirPrefix(const std::wstring& normPath, bool isolated = false);
+
 // 根据 AppEntry 获取当前打开的可见窗口列表（兼容 PWA/.url/UWP/普通 exe）
 std::vector<AppWindowInfo> FindAppWindowsForEntry(const AppEntry& app);
 

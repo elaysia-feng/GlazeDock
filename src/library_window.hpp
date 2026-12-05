@@ -26,6 +26,7 @@ public:
         std::function<void(const std::string& appId, bool hidden)> onSetHidden;
         std::function<void(const std::string& appId, bool pin)> onTogglePin;
         std::function<void(const std::string& appId)> onOpenFileLocation;
+        std::function<void(bool libraryOpen, bool runningOpen)> onVisibilityChanged;
         std::function<void()> onDeviceLost;
     };
 
@@ -37,9 +38,9 @@ public:
 
     void SetConfig(const AppConfig* config);
     void SetRunningApps(const std::vector<AppEntry>& runningApps, const std::string& activeAppId);
-    void Show();
+    void Show(const RECT* originScreenRectPx = nullptr, bool showWindow = true);
     void ShowRunningApps(const RECT& originScreenRectPx, bool showWindow = true);
-    void Toggle();
+    void Toggle(const RECT* originScreenRectPx = nullptr);
     void ToggleRunningApps(const RECT& originScreenRectPx);
     void Hide();
     void YieldBelowWindow(HWND overlayHwnd);
@@ -128,13 +129,15 @@ private:
     float winHeightDip_ = 720.0f;
     RECT monitorRectPx_{};
 
-    // 动画与滚动状态
+    // 动画与滚动状态（真实阻尼弹簧物理积分）
     float fadeAlpha_ = 0.0f;
     float targetFadeAlpha_ = 0.0f;
-    float openAnim_ = 0.0f; // 0..1 资源库打开/关闭弹簧缩放进度
+    float openAnim_ = 0.0f;
+    float openVel_ = 0.0f;
     float scrollY_ = 0.0f;
     float targetScrollY_ = 0.0f;
     float maxScrollY_ = 0.0f;
+    D2D1_RECT_F libraryOriginRect_{};
 
     // 展开的分类文件夹浮层与「正在运行」叠层模式
     bool runningOnlyMode_ = false;
@@ -143,11 +146,13 @@ private:
     int expandedGroupIdx_ = -1;
     bool folderClosing_ = false;
     float folderAnim_ = 0.0f;
+    float folderVel_ = 0.0f;
     float targetFolderAnim_ = 0.0f;
     float folderScrollY_ = 0.0f;
     float targetFolderScrollY_ = 0.0f;
     float folderMaxScrollY_ = 0.0f;
     D2D1_RECT_F folderOriginRect_{};
+    float folderOriginCornerRad_ = 16.0f;
     D2D1_RECT_F folderPanelRect_{};
     D2D1_RECT_F folderCloseRect_{};
 

@@ -1,9 +1,12 @@
 cmake_minimum_required(VERSION 3.20)
-project(GlazeDock VERSION 1.0.0 LANGUAGES CXX RC)
+project(GlazeDock VERSION 1.1.0 LANGUAGES CXX RC)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
+
+file(WRITE "${CMAKE_CURRENT_SOURCE_DIR}/src/glazedock_version.hpp"
+    "#pragma once\n#define GLAZEDOCK_VERSION L\"${PROJECT_VERSION}\"\n")
 
 set(SOURCES
     src/main.cpp
@@ -13,6 +16,8 @@ set(SOURCES
     src/render_device.cpp
     src/fullscreen_monitor.cpp
     src/system_status.cpp
+    src/update_checker.cpp
+    src/update_window.cpp
     src/control_center_window.cpp
     src/dock_window.cpp
     src/library_window.cpp
@@ -71,4 +76,6 @@ target_link_libraries(GlazeDock PRIVATE
     dxva2
     wbemuuid
     oleaut32
+    winhttp
+    bcrypt
 )

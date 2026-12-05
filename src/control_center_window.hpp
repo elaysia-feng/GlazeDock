@@ -79,6 +79,8 @@ private:
     bool visible_ = false;
     bool hiding_ = false;
     float openAnim_ = 0.0f;
+    float openVel_ = 0.0f;
+    float anchorBiasX_ = 287.0f;
     bool animTimerActive_ = false;
     ULONGLONG lastTickMs_ = 0;
     ULONGLONG showTickMs_ = 0;

@@ -10,6 +10,12 @@
 - **原生液态玻璃控制中心**：实时读取 `wlanapi` Wi-Fi、蓝牙设备、电源/电池百分比、WMI/DDC 屏幕亮度及 `IAudioEndpointVolume` 系统主音量，支持鼠标拖滑、滚轮微调与静音联动。
 - **全屏与截图置顶智能避让**：利用 WinEventHook 与全屏检测，在全屏游戏、全屏视频或系统/第三方置顶截图工具启动时自动隐藏或瞬时让出 Z 序。
 - **零注册表「开机自动启动」**：右键菜单与系统托盘均内置「开机自动启动」勾选项，通过用户启动目录 `.lnk` 快捷方式实现，无需管理员权限、不写入系统注册表。
+- **光学液态玻璃与内置一键更新**：升级曲面折射边缘、内凹玻璃槽与临界阻尼弹簧动效；支持每日自动检测 GitHub Releases、WinHTTP 下载与 Windows BCrypt `SHA256SUMS.txt` 校验并原子替换自启。
+
+## 安装与更新
+
+- **安装包安装（推荐）**：从 [GitHub Releases](https://github.com/elaysia-feng/GlazeDock/releases/latest) 下载并运行 **`GlazeDockSetup.exe`**，默认免 UAC 安装到用户目录，可选创建桌面快捷方式与开机自启动，安装后可在应用内直接一键检查并更新。
+- **便携单文件**：也可下载 `GlazeDock.exe` 或 `GlazeDock-v*-win64.zip` 解压即用。
 
 ## 快捷键与右键逻辑
 

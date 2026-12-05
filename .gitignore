@@ -2,6 +2,7 @@
 build/
 dist/
 out/
+package/
 cmake-build-*/
 CMakeUserPresets.txt
 

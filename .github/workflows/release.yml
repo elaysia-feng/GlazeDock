@@ -35,13 +35,81 @@ jobs:
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
           cmake --build build --config Release
 
-      - name: Package Release Zip
+      - name: Resolve Version
+        id: version
         shell: pwsh
         run: |
-          $tag = if ($env:GITHUB_REF_NAME -match '^v') { $env:GITHUB_REF_NAME } else { 'v1.0.0' }
+          if ($env:GITHUB_REF_NAME -match '^v(.+)$') {
+            $tag = $env:GITHUB_REF_NAME
+            $ver = $Matches[1]
+          } else {
+            $cmake = Get-Content CMakeLists.txt -Raw
+            if ($cmake -match 'project\(GlazeDock\s+VERSION\s+([0-9]+\.[0-9]+\.[0-9]+)') {
+              $ver = $Matches[1]
+            } else {
+              $ver = '1.1.0'
+            }
+            $tag = "v$ver"
+          }
+          if ($ver -match '^([0-9]+\.[0-9]+\.[0-9]+)') {
+            $numVer = "$($Matches[1]).0"
+          } else {
+            $numVer = '1.1.0.0'
+          }
+          "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "version=$ver" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "numeric_version=$numVer" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+
+      - name: Prepare Portable Package
+        shell: pwsh
+        env:
+          TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          New-Item -ItemType Directory -Force -Path package | Out-Null
           New-Item -ItemType Directory -Force -Path dist | Out-Null
+          Copy-Item build/GlazeDock.exe package/GlazeDock.exe -Force
+          Copy-Item README.md package/README.md -Force
           Copy-Item build/GlazeDock.exe dist/GlazeDock.exe -Force
-          Compress-Archive -Path build/GlazeDock.exe, README.md -DestinationPath "dist/GlazeDock-$tag-win64.zip" -Force
+          $zipPath = "dist/GlazeDock-$env:TAG-win64.zip"
+          Compress-Archive -Path package/* -DestinationPath $zipPath -Force
+
+      - name: Install Inno Setup
+        shell: pwsh
+        run: |
+          choco install innosetup --no-progress -y
+
+      - name: Build GlazeDockSetup.exe
+        shell: pwsh
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          NUMERIC_VERSION: ${{ steps.version.outputs.numeric_version }}
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) {
+            throw "Inno Setup compiler not found: $iscc"
+          }
+          & $iscc "/DMyAppVersion=$env:VERSION" "/DMyAppVersionInfo=$env:NUMERIC_VERSION" "installer\GlazeDock.iss"
+          if ($LASTEXITCODE -ne 0) {
+            throw "Inno Setup compilation failed with exit code $LASTEXITCODE."
+          }
+          if (-not (Test-Path "dist/GlazeDockSetup.exe")) {
+            throw "Installer was not generated: dist/GlazeDockSetup.exe"
+          }
+
+      - name: Write Checksums
+        shell: pwsh
+        env:
+          TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          $zipPath = "dist/GlazeDock-$env:TAG-win64.zip"
+          $exeHash = (Get-FileHash dist/GlazeDock.exe -Algorithm SHA256).Hash.ToLower()
+          $setupHash = (Get-FileHash dist/GlazeDockSetup.exe -Algorithm SHA256).Hash.ToLower()
+          $zipHash = (Get-FileHash $zipPath -Algorithm SHA256).Hash.ToLower()
+          @(
+            "$exeHash  GlazeDock.exe",
+            "$setupHash  GlazeDockSetup.exe",
+            "$zipHash  GlazeDock-$env:TAG-win64.zip"
+          ) | Out-File -FilePath dist/SHA256SUMS.txt -Encoding ascii
 
       - name: Publish GitHub Release
         if: startsWith(github.ref, 'refs/tags/v')
@@ -49,5 +117,7 @@ jobs:
         with:
           files: |
             dist/GlazeDock.exe
+            dist/GlazeDockSetup.exe
             dist/GlazeDock-*-win64.zip
+            dist/SHA256SUMS.txt
           generate_release_notes: true

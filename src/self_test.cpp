@@ -10,6 +10,9 @@
 #include "render_device.hpp"
 #include "resource.h"
 #include "system_status.hpp"
+#include "update_checker.hpp"
+#include "update_version.hpp"
+#include "update_window.hpp"
 #include "utf_util.hpp"
 
 #include <cmath>
@@ -540,6 +543,72 @@ int RunSelfTest(HINSTANCE hInst) {
                     WideToUtf8(startupLnk.filename().wstring()).c_str());
     }
 
+    // 5.7 更新版本号解析、BCrypt SHA-256 校验、SHA256SUMS 解析与任务栏真实窗口判定单测
+    {
+        auto pOk = ParseReleaseVersion(L"v1.2.10");
+        auto pBad1 = ParseReleaseVersion(L"01.2.3");
+        auto pBad2 = ParseReleaseVersion(L"1.2");
+        auto cmpOlder = CompareReleaseVersions(L"v1.0.0", L"1.0.1");
+        auto cmpNewer = CompareReleaseVersions(L"1.2.0", L"v1.1.9");
+        if (!pOk || (*pOk)[0] != 1 || (*pOk)[1] != 2 || (*pOk)[2] != 10 ||
+            pBad1.has_value() || pBad2.has_value() ||
+            !cmpOlder || *cmpOlder != -1 || !cmpNewer || *cmpNewer != 1) {
+            std::filesystem::remove_all(tmpDir, ec);
+            std::printf("[FAIL] 语义化版本号解析或比较断言失败\n");
+            return 8;
+        }
+
+        std::vector<BYTE> abc{'a', 'b', 'c'};
+        std::string sha = ComputeBufferSha256Hex(abc);
+        if (sha != "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad") {
+            std::filesystem::remove_all(tmpDir, ec);
+            std::printf("[FAIL] BCrypt SHA-256 标准向量校验失败: got=%s\n", sha.c_str());
+            return 8;
+        }
+
+        std::string parsedHash = ParseSha256SumsForFile(
+            "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef  GlazeDock.exe\n",
+            "GlazeDock.exe");
+        if (parsedHash != "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef") {
+            std::filesystem::remove_all(tmpDir, ec);
+            std::printf("[FAIL] ParseSha256SumsForFile 解析失败\n");
+            return 8;
+        }
+
+        const wchar_t* winTestCls = L"GlazeDockWinFilterTestClass";
+        WNDCLASSEXW wtc{};
+        wtc.cbSize = sizeof(wtc);
+        wtc.lpfnWndProc = DefWindowProcW;
+        wtc.hInstance = hInst;
+        wtc.lpszClassName = winTestCls;
+        RegisterClassExW(&wtc);
+
+        HWND zeroAlphaWin = CreateWindowExW(
+            WS_EX_LAYERED, winTestCls, L"QQHiddenGhost", WS_OVERLAPPEDWINDOW,
+            100, 100, 480, 320, nullptr, nullptr, hInst, nullptr);
+        SetLayeredWindowAttributes(zeroAlphaWin, 0, 0, LWA_ALPHA);
+        ShowWindow(zeroAlphaWin, SW_SHOWNOACTIVATE);
+
+        HWND realWin = CreateWindowExW(
+            0, winTestCls, L"RealVisibleWindow", WS_OVERLAPPEDWINDOW,
+            120, 120, 480, 320, nullptr, nullptr, hInst, nullptr);
+        ShowWindow(realWin, SW_SHOWNOACTIVATE);
+
+        bool ghostRejected = !IsRealTaskbarAppWindow(zeroAlphaWin, true);
+        bool realAccepted = IsRealTaskbarAppWindow(realWin, true);
+        DestroyWindow(zeroAlphaWin);
+        DestroyWindow(realWin);
+        UnregisterClassW(winTestCls, hInst);
+        if (!ghostRejected || !realAccepted) {
+            std::filesystem::remove_all(tmpDir, ec);
+            std::printf("[FAIL] IsRealTaskbarAppWindow 过滤 0 透明幽灵窗或放行真实窗失败 (%d/%d)\n",
+                        ghostRejected ? 1 : 0, realAccepted ? 1 : 0);
+            return 8;
+        }
+
+        std::printf("[PASS] 更新版本/SHA-256 校验与任务栏真实窗口判定单测全部通过\n");
+    }
+
     // 6. 任务栏系统状态与多窗口枚举自检
     std::wstring tStr, dStr, fullStr;
     GetFormattedClock(tStr, dStr, fullStr);
@@ -606,11 +675,15 @@ int RunSelfTest(HINSTANCE hInst) {
 
         DockWindow dock;
         bool openLibTriggered = false;
+        RECT capturedLibOrigin{};
         bool openRunningTriggered = false;
         RECT capturedRunningOrigin{};
         bool launchToggleTriggered = false;
         DockWindow::Callbacks cb;
-        cb.onOpenLibrary = [&]() { openLibTriggered = true; };
+        cb.onOpenLibrary = [&](const RECT& rc) {
+            openLibTriggered = true;
+            capturedLibOrigin = rc;
+        };
         cb.onOpenRunningApps = [&](const RECT& rc) {
             openRunningTriggered = true;
             capturedRunningOrigin = rc;
@@ -647,10 +720,12 @@ int RunSelfTest(HINSTANCE hInst) {
                                  static_cast<int>(std::lround(libY * sc)));
         SendMessageW(dock.Handle(), WM_LBUTTONDOWN, MK_LBUTTON, lpLib);
         SendMessageW(dock.Handle(), WM_LBUTTONUP, 0, lpLib);
-        if (!openLibTriggered) {
+        if (!openLibTriggered ||
+            capturedLibOrigin.right <= capturedLibOrigin.left ||
+            capturedLibOrigin.bottom <= capturedLibOrigin.top) {
             dock.Destroy();
             std::filesystem::remove_all(tmpDir, ec);
-            std::printf("[FAIL] 左键点击资源库入口未触发 onOpenLibrary 回调\n");
+            std::printf("[FAIL] 左键点击资源库入口未触发 onOpenLibrary 回调或返回原点矩形无效\n");
             return 12;
         }
 
@@ -688,6 +763,14 @@ int RunSelfTest(HINSTANCE hInst) {
                 return 12;
             }
             libWin.SetConfig(&cfg);
+            libWin.Show(&capturedLibOrigin, false);
+            if (!libWin.RenderFrameForTest()) {
+                libWin.Destroy();
+                dock.Destroy();
+                std::filesystem::remove_all(tmpDir, ec);
+                std::printf("[FAIL] LibraryWindow 原点展开模式渲染帧失败\n");
+                return 12;
+            }
             libWin.SetRunningApps(sampleRunningApps, sampleRunningApps.empty() ? "" : sampleRunningApps.front().id);
             libWin.ShowRunningApps(capturedRunningOrigin, false);
             if (!libWin.IsRunningAppsMode() || !libWin.RenderFrameForTest()) {
@@ -715,6 +798,32 @@ int RunSelfTest(HINSTANCE hInst) {
                 return 12;
             }
             ccWin.Destroy();
+
+            UpdateWindow updWin;
+            if (!updWin.Create(hInst, device, UpdateWindow::Callbacks{})) {
+                dock.Destroy();
+                std::filesystem::remove_all(tmpDir, ec);
+                std::printf("[FAIL] UpdateWindow 创建失败\n");
+                return 12;
+            }
+            updWin.SetAvailableState(L"1.0.1", L"• 光学玻璃质感重做\n• 动效衔接与更新校验");
+            updWin.Show(false);
+            if (!updWin.RenderFrameForTest()) {
+                updWin.Destroy();
+                dock.Destroy();
+                std::filesystem::remove_all(tmpDir, ec);
+                std::printf("[FAIL] UpdateWindow 可更新态渲染帧失败\n");
+                return 12;
+            }
+            updWin.SetDownloadingState(L"1.0.1", 512 * 1024, 2 * 1024 * 1024);
+            if (!updWin.RenderFrameForTest()) {
+                updWin.Destroy();
+                dock.Destroy();
+                std::filesystem::remove_all(tmpDir, ec);
+                std::printf("[FAIL] UpdateWindow 下载进度态渲染帧失败\n");
+                return 12;
+            }
+            updWin.Destroy();
         }
 
         // 验证 DockWindow::YieldBelowWindow 真实 Z 序退让到模拟置顶截图窗之下

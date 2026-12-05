@@ -29,70 +29,70 @@ GlassPalette GetGlassPalette(int variant) {
 
     if (p.lightTheme) {
         if (variant == 0) {
-            // 高通透水晶液态玻璃 Dock 胶囊：清透折射底纹 + 饱满棱镜光边与立体反光
-            p.glassTop = D2D1::ColorF(1.00f, 1.00f, 1.00f, 0.18f);
-            p.glassBottom = D2D1::ColorF(0.88f, 0.92f, 0.99f, 0.22f);
-            p.sheenTop = D2D1::ColorF(1.00f, 1.00f, 1.00f, 0.34f);
-            p.rimTop = D2D1::ColorF(1.00f, 1.00f, 1.00f, 0.88f);
-            p.rimMid = D2D1::ColorF(0.92f, 0.96f, 1.00f, 0.30f);
-            p.rimBottom = D2D1::ColorF(0.88f, 0.94f, 1.00f, 0.58f);
-            p.innerRim = D2D1::ColorF(1.00f, 1.00f, 1.00f, 0.26f);
-            p.backdropOpacity = 0.26f;
-            p.noiseOpacity = 0.015f;
+            // 高级光学液态玻璃 Dock 胶囊：高饱和度通透折射 + 极轻盈珍珠水晶纱 + 柔和轮廓光
+            p.glassTop = D2D1::ColorF(1.00f, 1.00f, 1.00f, 0.24f);
+            p.glassBottom = D2D1::ColorF(0.93f, 0.96f, 1.00f, 0.16f);
+            p.sheenTop = D2D1::ColorF(1.00f, 1.00f, 1.00f, 0.28f);
+            p.rimTop = D2D1::ColorF(1.00f, 1.00f, 1.00f, 0.84f);
+            p.rimMid = D2D1::ColorF(0.86f, 0.94f, 1.00f, 0.24f);
+            p.rimBottom = D2D1::ColorF(0.92f, 0.96f, 1.00f, 0.50f);
+            p.innerRim = D2D1::ColorF(1.00f, 1.00f, 1.00f, 0.22f);
+            p.backdropOpacity = 0.56f;
+            p.noiseOpacity = 0.012f;
         } else if (variant == 1) {
-            // 全屏资源库卡片：通透轻盈水晶磨砂方块
-            p.glassTop = D2D1::ColorF(0.96f, 0.98f, 1.00f, 0.16f);
-            p.glassBottom = D2D1::ColorF(0.76f, 0.82f, 0.94f, 0.20f);
+            // 控制中心 / 资源库卡片：高级水晶磨砂方块（通透光感与柔和景深层次）
+            p.glassTop = D2D1::ColorF(0.98f, 0.99f, 1.00f, 0.26f);
+            p.glassBottom = D2D1::ColorF(0.86f, 0.91f, 0.98f, 0.22f);
             p.sheenTop = D2D1::ColorF(1.00f, 1.00f, 1.00f, 0.22f);
-            p.rimTop = D2D1::ColorF(1.00f, 1.00f, 1.00f, 0.64f);
-            p.rimMid = D2D1::ColorF(0.92f, 0.96f, 1.00f, 0.20f);
-            p.rimBottom = D2D1::ColorF(0.84f, 0.91f, 1.00f, 0.38f);
-            p.innerRim = D2D1::ColorF(1.00f, 1.00f, 1.00f, 0.16f);
-            p.backdropOpacity = 0.0f;
-            p.noiseOpacity = 0.016f;
+            p.rimTop = D2D1::ColorF(1.00f, 1.00f, 1.00f, 0.78f);
+            p.rimMid = D2D1::ColorF(0.88f, 0.94f, 1.00f, 0.22f);
+            p.rimBottom = D2D1::ColorF(0.86f, 0.92f, 1.00f, 0.44f);
+            p.innerRim = D2D1::ColorF(1.00f, 1.00f, 1.00f, 0.18f);
+            p.backdropOpacity = 0.62f;
+            p.noiseOpacity = 0.012f;
         } else {
-            // Tooltip / 展开文件夹 / 搜索框浮层：通透兼具清晰可读对比度
-            p.glassTop = D2D1::ColorF(0.18f, 0.23f, 0.32f, 0.50f);
-            p.glassBottom = D2D1::ColorF(0.10f, 0.14f, 0.22f, 0.60f);
-            p.sheenTop = D2D1::ColorF(1.00f, 1.00f, 1.00f, 0.22f);
-            p.rimTop = D2D1::ColorF(1.00f, 1.00f, 1.00f, 0.66f);
-            p.rimMid = D2D1::ColorF(0.90f, 0.95f, 1.00f, 0.22f);
-            p.rimBottom = D2D1::ColorF(0.84f, 0.91f, 1.00f, 0.38f);
+            // 文件夹二级浮层 / 搜索框 / 更新弹窗 / Tooltip：深邃烟晶光学玻璃（高通透兼备文字锐利对比）
+            p.glassTop = D2D1::ColorF(0.16f, 0.20f, 0.28f, 0.60f);
+            p.glassBottom = D2D1::ColorF(0.09f, 0.12f, 0.18f, 0.72f);
+            p.sheenTop = D2D1::ColorF(1.00f, 1.00f, 1.00f, 0.20f);
+            p.rimTop = D2D1::ColorF(1.00f, 1.00f, 1.00f, 0.74f);
+            p.rimMid = D2D1::ColorF(0.88f, 0.94f, 1.00f, 0.22f);
+            p.rimBottom = D2D1::ColorF(0.86f, 0.92f, 1.00f, 0.42f);
             p.innerRim = D2D1::ColorF(1.00f, 1.00f, 1.00f, 0.16f);
-            p.backdropOpacity = 0.0f;
-            p.noiseOpacity = 0.016f;
+            p.backdropOpacity = 0.42f;
+            p.noiseOpacity = 0.012f;
         }
     } else {
         if (variant == 0) {
-            p.glassTop = D2D1::ColorF(0.32f, 0.37f, 0.46f, 0.24f);
-            p.glassBottom = D2D1::ColorF(0.12f, 0.15f, 0.22f, 0.32f);
-            p.sheenTop = D2D1::ColorF(1.00f, 1.00f, 1.00f, 0.24f);
-            p.rimTop = D2D1::ColorF(1.00f, 1.00f, 1.00f, 0.66f);
-            p.rimMid = D2D1::ColorF(0.88f, 0.93f, 1.00f, 0.20f);
-            p.rimBottom = D2D1::ColorF(0.80f, 0.88f, 1.00f, 0.36f);
-            p.innerRim = D2D1::ColorF(1.00f, 1.00f, 1.00f, 0.15f);
-            p.backdropOpacity = 0.28f;
-            p.noiseOpacity = 0.016f;
+            p.glassTop = D2D1::ColorF(0.22f, 0.26f, 0.34f, 0.42f);
+            p.glassBottom = D2D1::ColorF(0.09f, 0.12f, 0.18f, 0.54f);
+            p.sheenTop = D2D1::ColorF(1.00f, 1.00f, 1.00f, 0.22f);
+            p.rimTop = D2D1::ColorF(1.00f, 1.00f, 1.00f, 0.72f);
+            p.rimMid = D2D1::ColorF(0.84f, 0.92f, 1.00f, 0.20f);
+            p.rimBottom = D2D1::ColorF(0.80f, 0.88f, 1.00f, 0.38f);
+            p.innerRim = D2D1::ColorF(1.00f, 1.00f, 1.00f, 0.14f);
+            p.backdropOpacity = 0.50f;
+            p.noiseOpacity = 0.012f;
         } else if (variant == 1) {
-            p.glassTop = D2D1::ColorF(0.38f, 0.42f, 0.52f, 0.20f);
-            p.glassBottom = D2D1::ColorF(0.16f, 0.19f, 0.26f, 0.28f);
+            p.glassTop = D2D1::ColorF(0.26f, 0.30f, 0.40f, 0.34f);
+            p.glassBottom = D2D1::ColorF(0.11f, 0.14f, 0.21f, 0.46f);
             p.sheenTop = D2D1::ColorF(1.00f, 1.00f, 1.00f, 0.18f);
-            p.rimTop = D2D1::ColorF(1.00f, 1.00f, 1.00f, 0.50f);
-            p.rimMid = D2D1::ColorF(0.88f, 0.93f, 1.00f, 0.16f);
-            p.rimBottom = D2D1::ColorF(0.78f, 0.86f, 1.00f, 0.30f);
+            p.rimTop = D2D1::ColorF(1.00f, 1.00f, 1.00f, 0.56f);
+            p.rimMid = D2D1::ColorF(0.84f, 0.92f, 1.00f, 0.18f);
+            p.rimBottom = D2D1::ColorF(0.78f, 0.86f, 1.00f, 0.32f);
             p.innerRim = D2D1::ColorF(1.00f, 1.00f, 1.00f, 0.12f);
-            p.backdropOpacity = 0.0f;
-            p.noiseOpacity = 0.016f;
+            p.backdropOpacity = 0.50f;
+            p.noiseOpacity = 0.012f;
         } else {
-            p.glassTop = D2D1::ColorF(0.17f, 0.20f, 0.27f, 0.58f);
-            p.glassBottom = D2D1::ColorF(0.10f, 0.12f, 0.17f, 0.68f);
+            p.glassTop = D2D1::ColorF(0.14f, 0.17f, 0.24f, 0.66f);
+            p.glassBottom = D2D1::ColorF(0.08f, 0.10f, 0.16f, 0.76f);
             p.sheenTop = D2D1::ColorF(1.00f, 1.00f, 1.00f, 0.18f);
-            p.rimTop = D2D1::ColorF(1.00f, 1.00f, 1.00f, 0.54f);
-            p.rimMid = D2D1::ColorF(0.88f, 0.94f, 1.00f, 0.18f);
-            p.rimBottom = D2D1::ColorF(0.80f, 0.88f, 1.00f, 0.32f);
+            p.rimTop = D2D1::ColorF(1.00f, 1.00f, 1.00f, 0.60f);
+            p.rimMid = D2D1::ColorF(0.86f, 0.93f, 1.00f, 0.20f);
+            p.rimBottom = D2D1::ColorF(0.80f, 0.88f, 1.00f, 0.34f);
             p.innerRim = D2D1::ColorF(1.00f, 1.00f, 1.00f, 0.12f);
-            p.backdropOpacity = 0.0f;
-            p.noiseOpacity = 0.016f;
+            p.backdropOpacity = 0.44f;
+            p.noiseOpacity = 0.012f;
         }
     }
     return p;
@@ -422,8 +422,8 @@ ComPtr<ID2D1Bitmap1> CaptureScreenOrWallpaperBitmap(ID2D1DeviceContext* ctx, IWI
     int height = static_cast<int>(screenRectPx.bottom - screenRectPx.top);
     if (width <= 0 || height <= 0) return nullptr;
 
-    int sampleW = std::max(64, width / 4);
-    int sampleH = std::max(64, height / 4);
+    int sampleW = std::max(48, width / 6);
+    int sampleH = std::max(48, height / 6);
     HDC hdcScreen = GetDC(nullptr);
     HDC hdcMem = hdcScreen ? CreateCompatibleDC(hdcScreen) : nullptr;
     HBITMAP hbm = (hdcScreen && hdcMem) ? CreateCompatibleBitmap(hdcScreen, sampleW, sampleH) : nullptr;
@@ -593,26 +593,26 @@ void DrawLiquidGlassPanel(ID2D1Factory1* d2dFactory,
     float rectW = rect.right - rect.left;
     float rectH = rect.bottom - rect.top;
 
-    // 1. 紧致接触阴影（Contact Shadow）+ 外扩柔和扩散环境影
+    // 1. 紧致接触阴影（Contact Shadow）+ 深柔环境悬浮投影（增强漂浮质感）
     if (shadowLayers > 0) {
         D2D1_ROUNDED_RECT contactRR = D2D1::RoundedRect(
-            D2D1::RectF(rect.left - 0.6f, rect.top + 1.5f, rect.right + 0.6f, rect.bottom + 2.2f),
-            radius + 0.6f, radius + 0.6f);
+            D2D1::RectF(rect.left - 0.5f, rect.top + 1.8f, rect.right + 0.5f, rect.bottom + 3.0f),
+            radius + 0.5f, radius + 0.5f);
         ComPtr<ID2D1SolidColorBrush> cBrush;
-        ctx->CreateSolidColorBrush(D2D1::ColorF(0.01f, 0.02f, 0.05f, 0.12f * alpha), cBrush.GetAddressOf());
+        ctx->CreateSolidColorBrush(D2D1::ColorF(0.01f, 0.02f, 0.06f, 0.18f * alpha), cBrush.GetAddressOf());
         if (cBrush) ctx->FillRoundedRectangle(contactRR, cBrush.Get());
     }
     for (int s = shadowLayers; s >= 1; --s) {
         float t = static_cast<float>(s);
-        float expand = t * 2.4f;
-        float offsetY = t * 1.5f + 1.2f;
+        float expand = t * 2.8f;
+        float offsetY = t * 2.0f + 1.5f;
         D2D1_ROUNDED_RECT shRR = D2D1::RoundedRect(
-            D2D1::RectF(rect.left - expand, rect.top - expand * 0.22f + offsetY,
+            D2D1::RectF(rect.left - expand, rect.top - expand * 0.16f + offsetY,
                         rect.right + expand, rect.bottom + expand + offsetY),
             radius + expand, radius + expand);
         ComPtr<ID2D1SolidColorBrush> shBrush;
-        float shAlpha = (0.075f / (t + 0.35f)) * alpha;
-        ctx->CreateSolidColorBrush(D2D1::ColorF(0.02f, 0.03f, 0.06f, shAlpha), shBrush.GetAddressOf());
+        float shAlpha = (0.095f / (t + 0.35f)) * alpha;
+        ctx->CreateSolidColorBrush(D2D1::ColorF(0.01f, 0.02f, 0.06f, shAlpha), shBrush.GetAddressOf());
         if (shBrush) ctx->FillRoundedRectangle(shRR, shBrush.Get());
     }
 
@@ -650,24 +650,27 @@ void DrawLiquidGlassPanel(ID2D1Factory1* d2dFactory,
             ctx->FillRectangle(rect, glassBrush.Get());
         }
 
-        // 2c. 顶部微倾曲面镜面反光带（约 14° 斜向弧面高光）
-        float sheenH = std::min(36.0f, rectH * 0.44f);
-        D2D1_RECT_F sheenR = D2D1::RectF(rect.left, rect.top, rect.right, rect.top + sheenH);
-        D2D1_GRADIENT_STOP sheenStops[2] = {
-            {0.0f, palette.sheenTop},
-            {1.0f, D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.0f)}
-        };
-        ComPtr<ID2D1GradientStopCollection> sheenCol;
-        ComPtr<ID2D1LinearGradientBrush> sheenBrush;
-        if (SUCCEEDED(ctx->CreateGradientStopCollection(sheenStops, 2, sheenCol.GetAddressOf())) && sheenCol) {
-            ctx->CreateLinearGradientBrush(
-                D2D1::LinearGradientBrushProperties(
-                    D2D1::Point2F(rect.left, sheenR.top),
-                    D2D1::Point2F(rect.left + rectW * 0.25f, sheenR.bottom)),
-                sheenCol.Get(), sheenBrush.GetAddressOf());
-        }
-        if (sheenBrush) {
-            ctx->FillRectangle(sheenR, sheenBrush.Get());
+        // 2c. 柔和穹顶透镜反光（椭圆径向渐晕，告别生硬矩形白条）
+        {
+            float domeCx = rect.left + rectW * 0.42f;
+            float domeCy = rect.top + rectH * 0.04f;
+            float domeRx = std::max(28.0f, rectW * 0.62f);
+            float domeRy = std::max(14.0f, rectH * 0.56f);
+            D2D1_GRADIENT_STOP domeStops[3] = {
+                {0.00f, palette.sheenTop},
+                {0.55f, D2D1::ColorF(1.0f, 1.0f, 1.0f, palette.sheenTop.a * 0.28f)},
+                {1.00f, D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.0f)}
+            };
+            ComPtr<ID2D1GradientStopCollection> domeCol;
+            ComPtr<ID2D1RadialGradientBrush> domeBrush;
+            if (SUCCEEDED(ctx->CreateGradientStopCollection(domeStops, 3, domeCol.GetAddressOf())) && domeCol) {
+                ctx->CreateRadialGradientBrush(
+                    D2D1::RadialGradientBrushProperties(D2D1::Point2F(domeCx, domeCy), D2D1::Point2F(0, 0), domeRx, domeRy),
+                    domeCol.Get(), domeBrush.GetAddressOf());
+                if (domeBrush) {
+                    ctx->FillEllipse(D2D1::Ellipse(D2D1::Point2F(domeCx, domeCy), domeRx, domeRy), domeBrush.Get());
+                }
+            }
         }
 
         // 2c-1. 胶囊两端全内反射焦散（End-Cap TIR Caustics），模拟厚玻璃端弧内部折光
@@ -746,30 +749,37 @@ void DrawLiquidGlassPanel(ID2D1Factory1* d2dFactory,
         ctx->PopLayer();
     }
 
-    // 3. 四段式棱镜色散全内反射外高光描边
+    // 3. 外部微深度分离描边 + 45° 对角五段式菲涅尔光学棱镜描边
     {
-        auto scaleAlpha = [&](D2D1_COLOR_F c) {
-            c.a *= alpha;
-            return c;
+        ComPtr<ID2D1SolidColorBrush> sepBrush;
+        D2D1_COLOR_F sepCol = palette.lightTheme
+            ? D2D1::ColorF(0.04f, 0.07f, 0.14f, 0.15f * alpha)
+            : D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.44f * alpha);
+        ctx->CreateSolidColorBrush(sepCol, sepBrush.GetAddressOf());
+        if (sepBrush) {
+            ctx->DrawRoundedRectangle(rr, sepBrush.Get(), 0.75f);
+        }
+
+        auto scaleCol = [&](const D2D1_COLOR_F& c, float aMul) {
+            return D2D1::ColorF(c.r, c.g, c.b, std::clamp(c.a * aMul * alpha, 0.0f, 1.0f));
         };
-        D2D1_COLOR_F icyMid = D2D1::ColorF(0.86f, 0.95f, 1.00f, std::min(1.0f, palette.rimMid.a * 1.15f));
-        D2D1_COLOR_F lavMid = D2D1::ColorF(0.94f, 0.90f, 1.00f, palette.rimMid.a);
-        D2D1_GRADIENT_STOP borderStops[4] = {
-            {0.00f, scaleAlpha(palette.rimTop)},
-            {0.28f, scaleAlpha(icyMid)},
-            {0.68f, scaleAlpha(lavMid)},
-            {1.00f, scaleAlpha(palette.rimBottom)}
+        D2D1_GRADIENT_STOP borderStops[5] = {
+            {0.00f, scaleCol(palette.rimTop, 0.96f)},
+            {0.24f, D2D1::ColorF(0.84f, 0.94f, 1.00f, std::min(1.0f, palette.rimMid.a * 0.95f) * alpha)},
+            {0.52f, D2D1::ColorF(1.00f, 1.00f, 1.00f, (palette.lightTheme ? 0.07f : 0.05f) * alpha)},
+            {0.78f, D2D1::ColorF(0.92f, 0.89f, 1.00f, std::min(1.0f, palette.rimMid.a * 0.80f) * alpha)},
+            {1.00f, scaleCol(palette.rimBottom, 0.92f)}
         };
         ComPtr<ID2D1GradientStopCollection> bCol;
         ComPtr<ID2D1LinearGradientBrush> bBrush;
-        if (SUCCEEDED(ctx->CreateGradientStopCollection(borderStops, 4, bCol.GetAddressOf())) && bCol) {
+        if (SUCCEEDED(ctx->CreateGradientStopCollection(borderStops, 5, bCol.GetAddressOf())) && bCol) {
             ctx->CreateLinearGradientBrush(
                 D2D1::LinearGradientBrushProperties(D2D1::Point2F(rect.left, rect.top),
-                                                    D2D1::Point2F(rect.left, rect.bottom)),
+                                                    D2D1::Point2F(rect.right, rect.bottom)),
                 bCol.Get(), bBrush.GetAddressOf());
         }
         if (bBrush) {
-            ctx->DrawRoundedRectangle(rr, bBrush.Get(), 1.1f);
+            ctx->DrawRoundedRectangle(rr, bBrush.Get(), 1.05f);
         }
     }
 
@@ -797,30 +807,24 @@ void DrawLiquidGlassPanel(ID2D1Factory1* d2dFactory,
         }
     }
 
-    // 4. 双层内倒角与浅色主题深度边界微描边（确保亮色壁纸下边缘轮廓分明）
-    if (rectW > 8.0f && rectH > 8.0f && palette.innerRim.a > 0.001f) {
+    // 4. 柔和微光内倒角（仅顶部与左上微亮，底部消隐，体现 3D 玻璃厚度）
+    if (rectW > 12.0f && rectH > 12.0f && palette.innerRim.a > 0.001f) {
         D2D1_ROUNDED_RECT innerRR = D2D1::RoundedRect(
-            D2D1::RectF(rect.left + 1.0f, rect.top + 1.0f, rect.right - 1.0f, rect.bottom - 1.0f),
-            std::max(1.0f, radius - 1.0f), std::max(1.0f, radius - 1.0f));
-        D2D1_GRADIENT_STOP inStops[2] = {
-            {0.0f, D2D1::ColorF(palette.innerRim.r, palette.innerRim.g, palette.innerRim.b, palette.innerRim.a * 1.15f * alpha)},
-            {1.0f, D2D1::ColorF(palette.innerRim.r, palette.innerRim.g, palette.innerRim.b, palette.innerRim.a * 0.45f * alpha)}
+            D2D1::RectF(rect.left + 1.25f, rect.top + 1.25f, rect.right - 1.25f, rect.bottom - 1.25f),
+            std::max(1.0f, radius - 1.25f), std::max(1.0f, radius - 1.25f));
+        D2D1_GRADIENT_STOP inStops[3] = {
+            {0.00f, D2D1::ColorF(palette.innerRim.r, palette.innerRim.g, palette.innerRim.b, palette.innerRim.a * 1.10f * alpha)},
+            {0.45f, D2D1::ColorF(palette.innerRim.r, palette.innerRim.g, palette.innerRim.b, palette.innerRim.a * 0.25f * alpha)},
+            {1.00f, D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.0f)}
         };
         ComPtr<ID2D1GradientStopCollection> inCol;
         ComPtr<ID2D1LinearGradientBrush> inBrush;
-        if (SUCCEEDED(ctx->CreateGradientStopCollection(inStops, 2, inCol.GetAddressOf())) && inCol) {
+        if (SUCCEEDED(ctx->CreateGradientStopCollection(inStops, 3, inCol.GetAddressOf())) && inCol) {
             ctx->CreateLinearGradientBrush(
                 D2D1::LinearGradientBrushProperties(D2D1::Point2F(rect.left, rect.top),
                                                     D2D1::Point2F(rect.left, rect.bottom)),
                 inCol.Get(), inBrush.GetAddressOf());
-            if (inBrush) ctx->DrawRoundedRectangle(innerRR, inBrush.Get(), 0.8f);
-        }
-    }
-    if (palette.lightTheme) {
-        ComPtr<ID2D1SolidColorBrush> depthBrush;
-        ctx->CreateSolidColorBrush(D2D1::ColorF(0.08f, 0.14f, 0.26f, 0.10f * alpha), depthBrush.GetAddressOf());
-        if (depthBrush) {
-            ctx->DrawRoundedRectangle(rr, depthBrush.Get(), 0.6f);
+            if (inBrush) ctx->DrawRoundedRectangle(innerRR, inBrush.Get(), 0.75f);
         }
     }
 }

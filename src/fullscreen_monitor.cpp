@@ -102,6 +102,7 @@ bool ResolveWindowExePath(HWND hwnd, std::wstring& outExePath) {
 struct RunningEnumCtx {
     const std::unordered_map<std::wstring, std::string>* normPathToId = nullptr;
     const std::unordered_map<std::wstring, std::string>* exeNameToId = nullptr;
+    const std::vector<std::pair<std::wstring, std::string>>* dirPrefixesToId = nullptr;
     const std::unordered_map<DWORD, std::pair<DWORD, std::wstring>>* pidTree = nullptr;
     std::string pwshFallbackId;
     HWND fgHwnd = nullptr;
@@ -113,26 +114,11 @@ struct RunningEnumCtx {
 
 BOOL CALLBACK EnumRunningAppsProc(HWND hwnd, LPARAM lParam) {
     auto* ctx = reinterpret_cast<RunningEnumCtx*>(lParam);
-    if (!IsWindowVisible(hwnd)) return TRUE;
-    if (GetWindow(hwnd, GW_OWNER) != nullptr) return TRUE;
-
-    LONG exStyle = GetWindowLongW(hwnd, GWL_EXSTYLE);
-    if ((exStyle & WS_EX_TOOLWINDOW) || (exStyle & WS_EX_NOACTIVATE)) return TRUE;
+    if (!IsRealTaskbarAppWindow(hwnd, false)) return TRUE;
 
     wchar_t clsName[128] = {};
     if (GetClassNameW(hwnd, clsName, 128) > 0 && IsShellDesktopClass(clsName)) {
         return TRUE;
-    }
-
-    int cloaked = 0;
-    if (SUCCEEDED(DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, &cloaked, sizeof(cloaked))) && cloaked != 0) {
-        return TRUE;
-    }
-    RECT wr{};
-    if (!IsIconic(hwnd)) {
-        if (!GetWindowRect(hwnd, &wr) || (wr.right - wr.left) < 120 || (wr.bottom - wr.top) < 80) {
-            return TRUE;
-        }
     }
 
     std::wstring exePath;
@@ -177,25 +163,34 @@ BOOL CALLBACK EnumRunningAppsProc(HWND hwnd, LPARAM lParam) {
         }
     }
 
-    if (appId.empty()) {
-        auto nit = ctx->exeNameToId ? ctx->exeNameToId->find(exeName) : ctx->exeNameToId->end();
-        if (ctx->exeNameToId && nit != ctx->exeNameToId->end()) {
+    if (appId.empty() && ctx->exeNameToId) {
+        auto nit = ctx->exeNameToId->find(exeName);
+        if (nit != ctx->exeNameToId->end()) {
             appId = nit->second;
-        } else {
-            appId = HashIdHex(norm);
-            if (ctx->runtimeExtraById.find(appId) == ctx->runtimeExtraById.end()) {
-                AppEntry extra;
-                extra.id = appId;
-                std::filesystem::path p(exePath);
-                std::wstring stem = p.stem().wstring();
-                extra.name = WideToUtf8(stem.empty() ? L"应用" : stem);
-                extra.targetPath = WideToUtf8(exePath);
-                extra.workingDir = WideToUtf8(p.parent_path().wstring());
-                extra.category = "其他";
-                extra.iconCachePath = WideToUtf8((GetIconCacheDir() / (Utf8ToWide(appId) + L".png")).wstring());
-                ctx->runtimeExtraById[appId] = extra;
-                ctx->runtimeExtraApps.push_back(std::move(extra));
+        }
+    }
+    if (appId.empty() && ctx->dirPrefixesToId) {
+        for (const auto& kv : *ctx->dirPrefixesToId) {
+            if (!kv.first.empty() && norm.rfind(kv.first + L"\\", 0) == 0) {
+                appId = kv.second;
+                break;
             }
+        }
+    }
+    if (appId.empty()) {
+        appId = HashIdHex(norm);
+        if (ctx->runtimeExtraById.find(appId) == ctx->runtimeExtraById.end()) {
+            AppEntry extra;
+            extra.id = appId;
+            std::filesystem::path p(exePath);
+            std::wstring stem = p.stem().wstring();
+            extra.name = WideToUtf8(stem.empty() ? L"应用" : stem);
+            extra.targetPath = WideToUtf8(exePath);
+            extra.workingDir = WideToUtf8(p.parent_path().wstring());
+            extra.category = "其他";
+            extra.iconCachePath = WideToUtf8((GetIconCacheDir() / (Utf8ToWide(appId) + L".png")).wstring());
+            ctx->runtimeExtraById[appId] = extra;
+            ctx->runtimeExtraApps.push_back(std::move(extra));
         }
     }
 
@@ -414,14 +409,8 @@ void CollectRunningDesktopAppsImpl(const AppConfig& config,
     std::unordered_set<std::string> pinnedSet(config.pinnedIds.begin(), config.pinnedIds.end());
     std::unordered_map<std::wstring, std::string> normPathToId;
     std::unordered_map<std::wstring, std::string> exeNameToId;
+    std::vector<std::pair<std::wstring, std::string>> dirPrefixesToId;
 
-    auto isBgServiceExe = [](const std::wstring& fnLow) {
-        return fnLow == L"clash-verge-service.exe" ||
-               fnLow == L"verge-mihomo.exe" ||
-               fnLow == L"verge-mihomo-alpha.exe" ||
-               fnLow == L"wpscloudsvr.exe" ||
-               fnLow == L"atlascore_amd64.exe";
-    };
     auto isGenericExe = [](const std::wstring& fnLow) {
         return fnLow == L"launcher.exe" || fnLow == L"app.exe" || fnLow == L"main.exe" ||
                fnLow == L"cmd.exe" || fnLow == L"powershell.exe" || fnLow == L"pwsh.exe" ||
@@ -457,6 +446,10 @@ void CollectRunningDesktopAppsImpl(const AppConfig& config,
 
         std::wstring norm = NormalizePath(Utf8ToWide(app.targetPath));
         normPathToId[norm] = app.id;
+        std::wstring dirPrefix = ExtractAppFamilyDirPrefix(norm, false);
+        if (!dirPrefix.empty()) {
+            dirPrefixesToId.emplace_back(std::move(dirPrefix), app.id);
+        }
         std::wstring fn = ToLowerWide(std::filesystem::path(norm).filename().wstring());
         if (fn == L"pwsh.exe" && pwshId.empty()) pwshId = app.id;
         if (fn == L"windowsterminal.exe") hasExplicitWt = true;
@@ -483,6 +476,7 @@ void CollectRunningDesktopAppsImpl(const AppConfig& config,
     RunningEnumCtx ctx;
     ctx.normPathToId = &normPathToId;
     ctx.exeNameToId = &exeNameToId;
+    ctx.dirPrefixesToId = &dirPrefixesToId;
     ctx.pidTree = &pidTree;
     if (!hasExplicitWt && !pwshId.empty()) {
         ctx.pwshFallbackId = pwshId;
@@ -494,7 +488,7 @@ void CollectRunningDesktopAppsImpl(const AppConfig& config,
         *outVisibleRunningIds = ctx.runningIds;
     }
 
-    // 补充感知缩入托盘或后台常驻运行的单实例应用（不覆盖 activeAppId，不误增 runtimeExtraApps）
+    // 补充感知缩入托盘或后台常驻运行的单实例应用（严格隔离会话，排除 Session 0 系统服务与辅助守护进程）
     std::unordered_map<std::wstring, std::string> bgNormToId;
     std::unordered_map<std::wstring, std::string> bgExeToId;
     for (const auto& app : config.apps) {
@@ -520,13 +514,21 @@ void CollectRunningDesktopAppsImpl(const AppConfig& config,
         HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
         if (snap != INVALID_HANDLE_VALUE) {
             DWORD selfPid = GetCurrentProcessId();
+            DWORD mySession = 0;
+            bool hasMySession = (ProcessIdToSessionId(selfPid, &mySession) != FALSE);
             PROCESSENTRY32W pe{};
             pe.dwSize = sizeof(pe);
             if (Process32FirstW(snap, &pe)) {
                 do {
                     if (pe.th32ProcessID == 0 || pe.th32ProcessID == selfPid) continue;
+                    if (hasMySession) {
+                        DWORD procSession = 0;
+                        if (ProcessIdToSessionId(pe.th32ProcessID, &procSession) && procSession != mySession) {
+                            continue;
+                        }
+                    }
                     std::wstring fnLow = ToLowerWide(pe.szExeFile);
-                    if (isBgServiceExe(fnLow)) continue;
+                    if (IsIgnoredBackgroundServiceExeName(fnLow)) continue;
 
                     std::wstring fullNorm;
                     HANDLE hProc = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pe.th32ProcessID);
@@ -543,6 +545,12 @@ void CollectRunningDesktopAppsImpl(const AppConfig& config,
                         if (it != bgNormToId.end()) {
                             ctx.runningIds.insert(it->second);
                             continue;
+                        }
+                        for (const auto& kv : dirPrefixesToId) {
+                            if (!kv.first.empty() && fullNorm.rfind(kv.first + L"\\", 0) == 0) {
+                                ctx.runningIds.insert(kv.second);
+                                break;
+                            }
                         }
                     }
                     auto eit = bgExeToId.find(fnLow);

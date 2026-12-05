@@ -1,6 +1,7 @@
 #include "dock_window.hpp"
 #include "resource.h"
 #include "system_status.hpp"
+#include "update_version.hpp"
 #include "utf_util.hpp"
 
 #include <windowsx.h>
@@ -39,6 +40,7 @@ constexpr UINT kCmdActivateApp = 2015;
 constexpr UINT kCmdResetDefaultPins = 2016;
 constexpr UINT kCmdToggleFoldRunning = 2017;
 constexpr UINT kCmdToggleAutoStart = 2018;
+constexpr UINT kCmdCheckUpdates = 2019;
 constexpr UINT kCmdWinSelectBase = 2100;
 
 // 视觉与物理动效基准常量（DIP）—— 对齐 macOS 默认 Dock 尺寸，并在超宽时按工作区动态等比收缩
@@ -280,6 +282,13 @@ void DockWindow::SetFoldRunningIntoStack(bool fold) {
     foldRunningIntoStack_ = fold;
     RebuildLayoutAndPosition();
     RequestRender();
+}
+
+void DockWindow::SetFolderOpenState(bool libraryOpen, bool runningOpen) {
+    if (libraryOpenState_ == libraryOpen && runningOpenState_ == runningOpen) return;
+    libraryOpenState_ = libraryOpen;
+    runningOpenState_ = runningOpen;
+    StartAnimTimer();
 }
 
 void DockWindow::SetShowTaskbarWidgets(bool show) {
@@ -894,7 +903,7 @@ void DockWindow::EnsureBackdropCache(ID2D1DeviceContext* ctx) {
     D2D1_RECT_F dstRect = D2D1::RectF(0.0f, 0.0f, static_cast<float>(dsW), static_cast<float>(dsH));
     ctx->DrawBitmap(wallpaperFullCache_.Get(), dstRect, 1.0f, D2D1_INTERPOLATION_MODE_LINEAR, &srcRect);
     if (SUCCEEDED(ctx->EndDraw())) {
-        blurredBackdrop_ = CreateBlurredBitmap(ctx, regionBmp.Get(), 8.5f, 1.48f);
+        blurredBackdrop_ = CreateBlurredBitmap(ctx, regionBmp.Get(), 13.5f, 1.65f);
     }
 
     ctx->SetTarget(prevTarget.Get());
@@ -1407,40 +1416,92 @@ bool DockWindow::Render() {
         if (s.kind == SlotItem::Kind::LibraryEntry || s.kind == SlotItem::Kind::RunningStack) {
             bool isRunningStack = (s.kind == SlotItem::Kind::RunningStack);
             const std::vector<AppEntry>& preview4 = isRunningStack ? runningPreview4_ : suggestPreview4_;
-            float bloom = (s.clickPulse > 0.0f)
-                ? std::sin(std::clamp(s.clickPulse, 0.0f, 1.0f) * kPi)
-                : 0.0f;
+            float openBlend = isRunningStack ? runningOpenBlend_ : libraryOpenBlend_;
             float pressFactor = s.pressAnim;
 
-            for (int stack = 2; stack >= 1; --stack) {
-                float offX = static_cast<float>(stack) * (3.0f + 2.2f * s.hoverAnim + 4.2f * bloom - 1.2f * pressFactor) * scale;
-                float offY = static_cast<float>(stack) * (1.2f + 1.0f * s.hoverAnim + 1.4f * bloom - 0.5f * pressFactor) * scale;
-                D2D1_ROUNDED_RECT backRR = D2D1::RoundedRect(
-                    D2D1::RectF(r.left - offX, r.top + offY, r.right - offX, r.bottom - offY),
-                    radius, radius);
-                ComPtr<ID2D1SolidColorBrush> stackBrush, stackRim;
-                float stAlpha = (dockPalette.lightTheme ? 0.30f : 0.38f) / static_cast<float>(stack) * alpha;
-                D2D1_COLOR_F stackCol = isRunningStack
-                    ? D2D1::ColorF(0.24f, 0.56f, 0.92f, stAlpha * 1.10f)
-                    : D2D1::ColorF(0.45f, 0.56f, 0.74f, stAlpha);
-                ctx->CreateSolidColorBrush(stackCol, stackBrush.GetAddressOf());
-                if (stackBrush) ctx->FillRoundedRectangle(backRR, stackBrush.Get());
-                ctx->CreateSolidColorBrush(D2D1::ColorF(1.0f, 1.0f, 1.0f, stAlpha * 0.65f), stackRim.GetAddressOf());
-                if (stackRim) ctx->DrawRoundedRectangle(backRR, stackRim.Get(), 0.75f);
+            // 二级窗口从本图标位置生长打开后，底层 Dock 图标顺滑让位柔隐（消除重复感并形成无缝交接）
+            float handoffAlpha = itemAlpha * (1.0f - 0.72f * openBlend);
+            if (openBlend > 0.01f) {
+                float shrinkOut = 0.08f * openBlend;
+                float hx = (r.left + r.right) * 0.5f;
+                float hy = (r.top + r.bottom) * 0.5f;
+                float hw = (r.right - r.left) * 0.5f * (1.0f - shrinkOut);
+                float hh = (r.bottom - r.top) * 0.5f * (1.0f - shrinkOut);
+                r = D2D1::RectF(hx - hw, hy - hh, hx + hw, hy + hh);
+                radius *= (1.0f - shrinkOut);
             }
 
-            GlassPalette folderPal = cachedTipPalette_;
+            // 1. 极简对称顶部磨砂折边（彻底告别左侧横向重影卡片）
+            float tabLift = (2.4f + 2.2f * s.hoverAnim + 1.8f * openBlend - 1.2f * pressFactor) * scale;
+            float tabInset = 6.2f * scale;
+            D2D1_RECT_F tabR = D2D1::RectF(
+                r.left + tabInset,
+                r.top - tabLift,
+                r.right - tabInset,
+                r.top + radius * 0.85f);
+            if (tabR.right > tabR.left + 8.0f) {
+                float tabRad = std::max(4.0f, radius * 0.48f);
+                ComPtr<ID2D1SolidColorBrush> tabFill, tabRim;
+                D2D1_COLOR_F tfCol = isRunningStack
+                    ? D2D1::ColorF(0.62f, 0.80f, 1.00f, (dockPalette.lightTheme ? 0.34f : 0.28f) * handoffAlpha)
+                    : D2D1::ColorF(1.00f, 1.00f, 1.00f, (dockPalette.lightTheme ? 0.40f : 0.24f) * handoffAlpha);
+                ctx->CreateSolidColorBrush(tfCol, tabFill.GetAddressOf());
+                if (tabFill) ctx->FillRoundedRectangle(D2D1::RoundedRect(tabR, tabRad, tabRad), tabFill.Get());
+                ctx->CreateSolidColorBrush(D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.52f * handoffAlpha), tabRim.GetAddressOf());
+                if (tabRim) ctx->DrawRoundedRectangle(D2D1::RoundedRect(tabR, tabRad, tabRad), tabRim.Get(), 0.75f);
+            }
+
+            // 2. 高级光学水晶玻璃主体（同步抽取桌面模糊背景做局部折射）
+            GlassPalette folderPal = dockPalette;
             if (isRunningStack) {
-                folderPal.glassTop = D2D1::ColorF(0.32f, 0.62f, 0.95f, 0.38f);
-                folderPal.glassBottom = D2D1::ColorF(0.18f, 0.42f, 0.76f, 0.44f);
+                folderPal.glassTop = dockPalette.lightTheme
+                    ? D2D1::ColorF(0.84f, 0.92f, 1.00f, 0.42f)
+                    : D2D1::ColorF(0.24f, 0.42f, 0.68f, 0.48f);
+                folderPal.glassBottom = dockPalette.lightTheme
+                    ? D2D1::ColorF(0.66f, 0.80f, 0.98f, 0.34f)
+                    : D2D1::ColorF(0.12f, 0.24f, 0.44f, 0.58f);
+                folderPal.rimTop = D2D1::ColorF(0.88f, 0.95f, 1.00f, 0.88f);
             } else {
-                folderPal.glassTop.a *= 0.62f;
-                folderPal.glassBottom.a *= 0.64f;
+                folderPal.glassTop = dockPalette.lightTheme
+                    ? D2D1::ColorF(0.98f, 0.99f, 1.00f, 0.36f)
+                    : D2D1::ColorF(0.28f, 0.32f, 0.42f, 0.46f);
+                folderPal.glassBottom = dockPalette.lightTheme
+                    ? D2D1::ColorF(0.86f, 0.90f, 0.97f, 0.28f)
+                    : D2D1::ColorF(0.14f, 0.17f, 0.25f, 0.56f);
             }
-            DrawLiquidGlassPanel(d2dFactory, ctx, r, radius, folderPal, alpha, nullptr, nullptr, nullptr, 2);
+            D2D1_RECT_F folderSrc{};
+            const D2D1_RECT_F* folderSrcPtr = nullptr;
+            if (blurredBackdrop_) {
+                D2D1_SIZE_F bmpSz = blurredBackdrop_->GetSize();
+                folderSrc = D2D1::RectF(
+                    std::clamp((r.left / winWidthDip_) * bmpSz.width, 0.0f, bmpSz.width),
+                    std::clamp((r.top / winHeightDip_) * bmpSz.height, 0.0f, bmpSz.height),
+                    std::clamp((r.right / winWidthDip_) * bmpSz.width, 0.0f, bmpSz.width),
+                    std::clamp((r.bottom / winHeightDip_) * bmpSz.height, 0.0f, bmpSz.height));
+                folderSrcPtr = &folderSrc;
+            }
+            DrawLiquidGlassPanel(d2dFactory, ctx, r, radius, folderPal, handoffAlpha,
+                                 blurredBackdrop_.Get(), folderSrcPtr, noiseBrush_.Get(), 2);
 
-            float pad = std::max(3.5f * scale, (6.5f - s.hoverAnim * 0.6f - bloom * 1.4f + pressFactor * 2.0f) * scale);
-            float gap = std::max(2.0f * scale, (4.0f + s.hoverAnim * 0.8f + bloom * 3.2f - pressFactor * 1.4f) * scale);
+            // 内部微凹玻璃井衬底，托起 2x2 精致应用小图标
+            float innerPad = 3.2f * scale;
+            D2D1_RECT_F wellR = D2D1::RectF(r.left + innerPad, r.top + innerPad, r.right - innerPad, r.bottom - innerPad);
+            if (wellR.right > wellR.left + 8.0f) {
+                ComPtr<ID2D1SolidColorBrush> wellBr;
+                ctx->CreateSolidColorBrush(
+                    dockPalette.lightTheme
+                        ? D2D1::ColorF(0.06f, 0.10f, 0.20f, 0.07f * handoffAlpha)
+                        : D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.20f * handoffAlpha),
+                    wellBr.GetAddressOf());
+                if (wellBr) {
+                    ctx->FillRoundedRectangle(
+                        D2D1::RoundedRect(wellR, std::max(3.0f, radius - innerPad), std::max(3.0f, radius - innerPad)),
+                        wellBr.Get());
+                }
+            }
+
+            float pad = std::max(3.8f * scale, (6.2f - s.hoverAnim * 0.6f - openBlend * 0.8f + pressFactor * 1.8f) * scale);
+            float gap = std::max(2.2f * scale, (3.8f + s.hoverAnim * 0.7f + openBlend * 1.6f - pressFactor * 1.2f) * scale);
             float subSize = ((r.right - r.left) - pad * 2.0f - gap) * 0.5f;
             float subRadius = std::max(3.0f, subSize * 0.25f);
             for (size_t k = 0; k < 4; ++k) {
@@ -1453,57 +1514,69 @@ bool DockWindow::Render() {
                 if (k < preview4.size()) {
                     const AppEntry& subApp = preview4[k];
                     ID2D1Bitmap1* bmp = icons_->GetBitmap(subApp, ctx, device_->WicFactory());
-                    DrawSquircleIcon(d2dFactory, ctx, bmp, subRect, subRadius, subApp.needsBackingPlate, alpha, bloom * 0.8f);
+                    DrawSquircleIcon(d2dFactory, ctx, bmp, subRect, subRadius, subApp.needsBackingPlate,
+                                     handoffAlpha, s.hoverAnim * 0.35f);
                 } else {
                     ComPtr<ID2D1SolidColorBrush> emptySub;
                     ctx->CreateSolidColorBrush(
-                        D2D1::ColorF(1.0f, 1.0f, 1.0f, (isRunningStack ? 0.12f : 0.16f) * alpha),
+                        D2D1::ColorF(1.0f, 1.0f, 1.0f, (isRunningStack ? 0.14f : 0.18f) * handoffAlpha),
                         emptySub.GetAddressOf());
                     if (emptySub) ctx->FillRoundedRectangle(D2D1::RoundedRect(subRect, subRadius, subRadius), emptySub.Get());
                 }
             }
             if (s.pressAnim > 0.01f) {
                 ComPtr<ID2D1SolidColorBrush> pressMask;
-                ctx->CreateSolidColorBrush(D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.24f * s.pressAnim * alpha), pressMask.GetAddressOf());
+                ctx->CreateSolidColorBrush(D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.18f * s.pressAnim * handoffAlpha), pressMask.GetAddressOf());
                 if (pressMask) ctx->FillRoundedRectangle(D2D1::RoundedRect(r, radius, radius), pressMask.Get());
             }
 
             if (isRunningStack && runningTotalCount_ > 0) {
-                // 右上角液态蓝白数字角标 + 底部运行指示点
+                // 精致液态蓝晶微胶囊数字角标 + 底部运行指示点
                 wchar_t cntW[16];
                 if (runningTotalCount_ > 99) std::swprintf(cntW, 16, L"99+");
                 else std::swprintf(cntW, 16, L"%zu", runningTotalCount_);
-                float bW = std::max(17.0f * scale, (runningTotalCount_ >= 10 ? 22.0f : 17.0f) * scale);
-                float bH = 17.0f * scale;
+                float bW = std::max(16.0f * scale, (runningTotalCount_ >= 10 ? 20.5f : 16.0f) * scale);
+                float bH = 15.5f * scale;
                 D2D1_RECT_F badgeR = D2D1::RectF(
                     r.right - bW + 3.0f * scale,
                     r.top - 3.0f * scale,
                     r.right + 3.0f * scale,
                     r.top + bH - 3.0f * scale);
-                ComPtr<ID2D1SolidColorBrush> bSh, bBg, bRim;
-                ctx->CreateSolidColorBrush(D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.30f * alpha), bSh.GetAddressOf());
+                ComPtr<ID2D1SolidColorBrush> bSh, bRim;
+                ctx->CreateSolidColorBrush(D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.26f * handoffAlpha), bSh.GetAddressOf());
                 if (bSh) {
                     ctx->FillRoundedRectangle(
                         D2D1::RoundedRect(D2D1::RectF(badgeR.left, badgeR.top + 1.0f, badgeR.right, badgeR.bottom + 1.0f),
                                           bH * 0.5f, bH * 0.5f),
                         bSh.Get());
                 }
-                ctx->CreateSolidColorBrush(D2D1::ColorF(0.20f, 0.58f, 1.0f, 0.96f * alpha), bBg.GetAddressOf());
+                D2D1_GRADIENT_STOP bgStops[2] = {
+                    {0.0f, D2D1::ColorF(0.28f, 0.64f, 1.00f, 0.94f * handoffAlpha)},
+                    {1.0f, D2D1::ColorF(0.14f, 0.46f, 0.92f, 0.96f * handoffAlpha)}
+                };
+                ComPtr<ID2D1GradientStopCollection> bgCol;
+                ComPtr<ID2D1LinearGradientBrush> bBg;
+                if (SUCCEEDED(ctx->CreateGradientStopCollection(bgStops, 2, bgCol.GetAddressOf())) && bgCol) {
+                    ctx->CreateLinearGradientBrush(
+                        D2D1::LinearGradientBrushProperties(D2D1::Point2F(badgeR.left, badgeR.top),
+                                                            D2D1::Point2F(badgeR.left, badgeR.bottom)),
+                        bgCol.Get(), bBg.GetAddressOf());
+                }
                 if (bBg) ctx->FillRoundedRectangle(D2D1::RoundedRect(badgeR, bH * 0.5f, bH * 0.5f), bBg.Get());
-                ctx->CreateSolidColorBrush(D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.65f * alpha), bRim.GetAddressOf());
-                if (bRim) ctx->DrawRoundedRectangle(D2D1::RoundedRect(badgeR, bH * 0.5f, bH * 0.5f), bRim.Get(), 0.9f);
+                ctx->CreateSolidColorBrush(D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.72f * handoffAlpha), bRim.GetAddressOf());
+                if (bRim) ctx->DrawRoundedRectangle(D2D1::RoundedRect(badgeR, bH * 0.5f, bH * 0.5f), bRim.Get(), 0.75f);
                 if (fmtBadge_) {
                     DrawTextWithShadow(ctx, cntW, fmtBadge_.Get(), badgeR,
-                                       D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.98f * alpha), 0.28f);
+                                       D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.98f * handoffAlpha), 0.25f);
                 }
 
                 if (s.dotAnim > 0.01f) {
                     float dotY = dynCapRect.bottom - 6.5f;
                     float dA = std::clamp(s.dotAnim, 0.0f, 1.0f);
                     ComPtr<ID2D1SolidColorBrush> dotBrush;
-                    ctx->CreateSolidColorBrush(D2D1::ColorF(0.45f, 0.78f, 1.0f, 0.95f * dA * alpha), dotBrush.GetAddressOf());
+                    ctx->CreateSolidColorBrush(D2D1::ColorF(0.32f, 0.68f, 1.0f, 0.95f * dA * alpha), dotBrush.GetAddressOf());
                     if (dotBrush) {
-                        ctx->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx, dotY), 2.3f * dA, 2.3f * dA), dotBrush.Get());
+                        ctx->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx, dotY), 2.2f * dA, 2.2f * dA), dotBrush.Get());
                     }
                 }
             }
@@ -2003,6 +2076,23 @@ void DockWindow::StepAnimations() {
         }
     }
 
+    float kFold = 1.0f - std::exp(-18.0f * dt);
+    float targetLibOpen = libraryOpenState_ ? 1.0f : 0.0f;
+    if (std::abs(targetLibOpen - libraryOpenBlend_) > 0.005f) {
+        libraryOpenBlend_ += (targetLibOpen - libraryOpenBlend_) * kFold;
+        stillMoving = true;
+    } else {
+        libraryOpenBlend_ = targetLibOpen;
+    }
+
+    float targetRunOpen = runningOpenState_ ? 1.0f : 0.0f;
+    if (std::abs(targetRunOpen - runningOpenBlend_) > 0.005f) {
+        runningOpenBlend_ += (targetRunOpen - runningOpenBlend_) * kFold;
+        stillMoving = true;
+    } else {
+        runningOpenBlend_ = targetRunOpen;
+    }
+
     if (!stillMoving) {
         StopAnimTimer();
     }
@@ -2328,6 +2418,27 @@ bool DockWindow::GetFirstPinnedCenterDipForTest(float& outX, float& outY) const 
     return false;
 }
 
+RECT DockWindow::ComputeSlotScreenRectPx(size_t idx) const {
+    if (!hwnd_ || idx >= slots_.size()) return RECT{};
+    const auto& s = slots_[idx];
+    std::vector<float> ox;
+    float totalExtraW = 0.0f;
+    ComputeDynamicSlotOffsets(ox, totalExtraW);
+    float sc = dpi_ / 96.0f;
+    float hoverScale = 1.0f + (kHoverScaleMax - 1.0f) * s.hoverAnim;
+    float halfDip = iconSizeDip_ * hoverScale * 0.5f;
+    float cxDip = (s.baseRect.left + s.baseRect.right) * 0.5f + ox[idx];
+    float botDip = s.baseRect.bottom + slideProgress_ * kSlideDistanceDip;
+    float topDip = botDip - iconSizeDip_ * hoverScale;
+    POINT tl{static_cast<LONG>(std::lround((cxDip - halfDip) * sc)),
+             static_cast<LONG>(std::lround(topDip * sc))};
+    POINT br{static_cast<LONG>(std::lround((cxDip + halfDip) * sc)),
+             static_cast<LONG>(std::lround(botDip * sc))};
+    ClientToScreen(hwnd_, &tl);
+    ClientToScreen(hwnd_, &br);
+    return RECT{tl.x, tl.y, br.x, br.y};
+}
+
 void DockWindow::HandleLeftUp(float xDip, float yDip, bool shiftHeld) {
     // 必须先保存并清空按压/拖拽状态再调用 ReleaseCapture()，因为 ReleaseCapture() 会同步触发 WM_CAPTURECHANGED
     bool wasDragCandidate = dragCandidate_;
@@ -2367,15 +2478,16 @@ void DockWindow::HandleLeftUp(float xDip, float yDip, bool shiftHeld) {
             if (callbacks_.onLaunchNewInstance) callbacks_.onLaunchNewInstance(s.appData.id);
             return;
         }
-        std::vector<AppWindowInfo> wins = callbacks_.onGetAppWindows
+        std::vector<AppWindowInfo> wins = (multiInst && callbacks_.onGetAppWindows)
             ? callbacks_.onGetAppWindows(s.appData.id)
             : std::vector<AppWindowInfo>{};
-        if (wins.size() >= 2) {
+        if (multiInst && wins.size() >= 2) {
             TriggerClickPulse(idx);
             ShowAppWindowsPickerMenu(static_cast<int>(idx));
         } else {
             TriggerClickPulse(idx);
-            if (wins.empty()) TriggerBounce(idx);
+            bool anyRealWin = callbacks_.onGetAppWindows ? !callbacks_.onGetAppWindows(s.appData.id).empty() : false;
+            if (!anyRealWin) TriggerBounce(idx);
             if (callbacks_.onLaunchOrToggleApp) callbacks_.onLaunchOrToggleApp(s.appData.id);
         }
     };
@@ -2431,28 +2543,12 @@ void DockWindow::HandleLeftUp(float xDip, float yDip, bool shiftHeld) {
             if (s.kind == SlotItem::Kind::DynamicApp && s.hasApp) {
                 dispatchAppClick(idx);
             } else if (s.kind == SlotItem::Kind::LibraryEntry) {
-                TriggerClickPulse(idx);
-                if (callbacks_.onOpenLibrary) callbacks_.onOpenLibrary();
+                if (callbacks_.onOpenLibrary) {
+                    callbacks_.onOpenLibrary(ComputeSlotScreenRectPx(idx));
+                }
             } else if (s.kind == SlotItem::Kind::RunningStack) {
-                TriggerClickPulse(idx);
                 if (callbacks_.onOpenRunningApps) {
-                    std::vector<float> ox;
-                    float totalExtraW = 0.0f;
-                    ComputeDynamicSlotOffsets(ox, totalExtraW);
-                    float sc = dpi_ / 96.0f;
-                    float hoverScale = 1.0f + (kHoverScaleMax - 1.0f) * s.hoverAnim;
-                    float halfDip = iconSizeDip_ * hoverScale * 0.5f;
-                    float cxDip = (s.baseRect.left + s.baseRect.right) * 0.5f + ox[idx];
-                    float botDip = s.baseRect.bottom + slideProgress_ * kSlideDistanceDip;
-                    float topDip = botDip - iconSizeDip_ * hoverScale;
-                    POINT tl{static_cast<LONG>(std::lround((cxDip - halfDip) * sc)),
-                             static_cast<LONG>(std::lround(topDip * sc))};
-                    POINT br{static_cast<LONG>(std::lround((cxDip + halfDip) * sc)),
-                             static_cast<LONG>(std::lround(botDip * sc))};
-                    ClientToScreen(hwnd_, &tl);
-                    ClientToScreen(hwnd_, &br);
-                    RECT originPx{tl.x, tl.y, br.x, br.y};
-                    callbacks_.onOpenRunningApps(originPx);
+                    callbacks_.onOpenRunningApps(ComputeSlotScreenRectPx(idx));
                 }
             } else if (s.kind == SlotItem::Kind::SystemVolume) {
                 TriggerClickPulse(idx);
@@ -2590,6 +2686,14 @@ void DockWindow::ShowContextMenu(int screenX, int screenY, int slotIdx) {
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(menu, MF_STRING, kCmdRescan, L"重新扫描应用");
     AppendMenuW(menu, MF_STRING, kCmdOpenConfigDir, L"打开配置目录");
+    {
+        std::wstring updLabel = L"检查更新\t当前 v";
+        updLabel += GLAZEDOCK_VERSION;
+        if (!updateMenuSuffixW_.empty()) {
+            updLabel += L" · " + updateMenuSuffixW_;
+        }
+        AppendMenuW(menu, MF_STRING, kCmdCheckUpdates, updLabel.c_str());
+    }
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(menu, MF_STRING, kCmdExit, L"退出程序");
 
@@ -2677,6 +2781,9 @@ void DockWindow::ShowContextMenu(int screenX, int screenY, int slotIdx) {
                 break;
             case kCmdOpenConfigDir:
                 if (callbacks_.onOpenConfigDir) callbacks_.onOpenConfigDir();
+                break;
+            case kCmdCheckUpdates:
+                if (callbacks_.onCheckUpdates) callbacks_.onCheckUpdates();
                 break;
             case kCmdExit:
                 if (callbacks_.onExitApp) callbacks_.onExitApp();
